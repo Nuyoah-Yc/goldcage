@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#07182e">
+  <title>Clash 订阅管理 · GoldCage</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="refresh-icon" viewBox="0 0 24 24">
+      <path d="M20 4v6h-6M4 20v-6h6M4.3 9a8 8 0 0 1 13.2-3L20 10M4 14l2.5 4a8 8 0 0 0 13.2-3"/>
+    </symbol>
+    <symbol id="clock-icon" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+    </symbol>
+    <symbol id="speed-icon" viewBox="0 0 24 24">
+      <path d="M4 19a10 10 0 1 1 16 0ZM12 14l5-6"/><circle cx="12" cy="14" r="1.6"/>
+    </symbol>
+  </svg>
+
+  <header>
+    <div class="wrap">
+      <div class="topbar">
+        <div class="brand">
+          <img src="/logo.svg" width="38" height="38" alt="">
+          GoldCage
+        </div>
+        <div class="dashboard">
+          <span id="dashboard-help">使用同一管理密钥登录</span>
+          <a id="dashboard" class="button" target="_blank" rel="noopener noreferrer" aria-disabled="true"
+             aria-describedby="dashboard-help">打开 MetaCubeXD
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
+          </a>
+        </div>
+      </div>
+      <div class="hero">
+        <svg class="globe" viewBox="0 0 460 186" aria-hidden="true">
+          <g transform="translate(263 113) rotate(-22)">
+            <circle r="104"/><ellipse rx="78" ry="104"/><ellipse rx="42" ry="104"/>
+            <path d="M0-104v208M-104 0h208M-94-44Q0-22 94-44M-68-79Q0-58 68-79M-94 44Q0 22 94 44"/>
+          </g>
+          <g class="orbit">
+            <path d="M9 170Q162 38 401 98T448 160M88 179Q197 151 261 74T414 27"/>
+            <circle cx="261" cy="74" r="5"/><circle cx="401" cy="98" r="3"/><circle cx="118" cy="104" r="3"/>
+          </g>
+        </svg>
+        <h1>Clash 订阅管理</h1>
+        <div class="current"><span>当前出口</span><strong id="outlet" dir="auto">正在读取…</strong></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <noscript>请启用 JavaScript 以管理订阅和节点。</noscript>
+    <section class="panel subscription" aria-labelledby="sub-title">
+      <div class="heading">
+        <h2 id="sub-title"><label for="subscription">订阅地址</label></h2>
+        <span class="schedule">
+          <svg aria-hidden="true"><use href="#clock-icon"/></svg>每 12 小时自动更新
+        </span>
+      </div>
+      <form id="subscribe" method="post" autocomplete="off">
+        <div class="field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 15 6-6M7 12l-2 2a4 4 0 0 0 5 6l3-3M17 12l2-2a4 4 0 0 0-5-6l-3 3"/></svg>
+          <input id="subscription" type="password" placeholder="粘贴 HTTPS 订阅链接" inputmode="url" required
+                 autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="sub-help" disabled>
+        </div>
+        <button id="save" class="button primary" disabled>验证并启用</button>
+        <label id="via-host-option" class="via-host" hidden>
+          <input id="via-host" type="checkbox" disabled>
+          通过宿主机代理下载订阅并连接节点（需保持代理运行）
+        </label>
+      </form>
+      <div class="details">
+        <p id="sub-help">订阅链接仅在提交时使用，浏览器不会显示已保存的地址。</p>
+        <button id="refresh" class="text-action" type="button" hidden>
+          <svg aria-hidden="true"><use href="#refresh-icon"/></svg>更新订阅并测速
+        </button>
+      </div>
+    </section>
+
+    <div id="feedback" role="status" aria-live="polite" hidden></div>
+    <div id="error" role="alert" hidden></div>
+
+    <section class="routing" aria-labelledby="routing-title">
+      <div class="heading">
+        <h2 id="routing-title">出口选择</h2>
+        <button id="reload" class="text-action" type="button">
+          <svg aria-hidden="true"><use href="#refresh-icon"/></svg>刷新状态
+        </button>
+      </div>
+      <div class="modes">
+        <button id="host" type="button" class="choice" aria-pressed="false" disabled hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></svg>
+          <span><strong>宿主机代理</strong><small id="host-note">正在检查可用性…</small></span>
+        </button>
+        <button id="auto" type="button" class="choice" aria-pressed="false" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 14.7 10.3 22 13l-7.3 2.7L12 23l-2.7-7.3L2 13l7.3-2.7ZM4 2v5M1.5 4.5h5"/></svg>
+          <span><strong>自动选择</strong><small id="auto-note">启用订阅后可用</small></span>
+        </button>
+      </div>
+    </section>
+
+    <section id="node-section" class="panel nodes" aria-labelledby="node-title" hidden>
+      <div class="heading">
+        <h2 id="node-title">订阅节点 <span id="count"></span></h2>
+        <button id="test" type="button" class="button">
+          <svg aria-hidden="true"><use href="#speed-icon"/></svg>全部测速
+        </button>
+      </div>
+      <div class="filters" id="filters">
+        <div class="field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input id="search" type="search" aria-label="搜索节点" placeholder="搜索节点名称" autocomplete="off">
+        </div>
+        <select id="order" aria-label="节点排序">
+          <option value="original">订阅顺序</option>
+          <option value="delay">延迟从低到高</option>
+        </select>
+      </div>
+      <div id="nodes"></div>
+      <p id="empty" hidden></p>
+    </section>
+    <footer><span>GoldCage · 金丝笼</span><span id="version"></span></footer>
+  </main>
+</body>
+</html>

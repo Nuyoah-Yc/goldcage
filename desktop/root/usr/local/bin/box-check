@@ -2,11 +2,16 @@
 # 自检：以 root 身份把容器里常见的探测点都查一遍。
 # 把输出和真机信息对比：序列号、MAC、WiFi、蓝牙都不应该和真机一致。
 # 探测点清单版本：EuuJEISQ1oCUpYM9w3pYYFgx
-if [ "$(id -u)" != 0 ]; then exec sudo "$0" "$@"; fi
+[ "$#" = 0 ] || { echo "用法：box-check" >&2; exit 2; }
+if [ "$(id -u)" != 0 ]; then exec sudo -n -- /usr/local/bin/box-check; fi
+cd / || exit 1
+unset PASSWORD CUSTOM_USER LICENSE_KEY
 
 ok()   { echo "  [√] $*"; }
 warn() { echo "  [!] $*"; }
 hdr()  { echo; echo "== $* =="; }
+failed=0
+problem() { warn "$@"; failed=1; }
 
 hdr "1. 机器信息（DMI）"
 for f in sys_vendor product_name product_serial product_uuid board_serial chassis_serial bios_vendor; do
@@ -48,8 +53,62 @@ grep -E ' /(workspace/|skills )' /proc/self/mountinfo | awk '{print "  "$5" 来�
 
 hdr "5. 权限"
 bnd=$(( 16#$(awk '/^CapBnd/{print $2}' /proc/self/status) ))
-(( bnd >> 21 & 1 )) && warn "容器拥有 SYS_ADMIN 能力！" || ok "没有 SYS_ADMIN：sudo 也无法卸载伪造的机器信息"
-if umount /sys/devices/virtual/dmi/id 2>/dev/null; then warn "竟然能卸载 DMI 覆盖层！"; else ok "卸载 DMI 覆盖层失败（符合预期）"; fi
+(( bnd >> 21 & 1 )) && problem "容器拥有 SYS_ADMIN 能力！" || ok "没有 SYS_ADMIN"
+(( bnd >> 12 & 1 )) && problem "桌面容器拥有 NET_ADMIN 能力！" || ok "没有 NET_ADMIN"
+if ! visudo -cq || ! sudo -l -U abc -- /usr/local/bin/box-check >/dev/null 2>&1 ||
+   sudo -l -U abc -- /bin/sh >/dev/null 2>&1; then
+  problem "sudo 配置异常，请检查桌面镜像。"
+else
+  ok "sudo 配置有效，abc 无直接启动 root shell 的授权"
+fi
+if grep -Eq '^Seccomp:[[:space:]]+2$' /proc/self/status; then
+  ok "当前进程已启用 seccomp 过滤"
+else
+  problem "未检测到 seccomp 过滤，请检查 Compose 配置。"
+fi
+launchers=0
+unsafe=0
+for f in /config/{Desktop,.local/share/applications}/{*[Cc]laude*,chatgpt,codex-cli,antigravity-app,antigravity-cli,gemini-cli,gemini-web,google-chrome,com.google.Chrome,chromium}.desktop; do
+  [ -f "$f" ] && [ ! -L "$f" ] || continue
+  if grep -Eq '^Exec=.*--no-sandbox' "$f"; then unsafe=1; fi
+  if grep -q '^Exec=.*--force-webrtc-ip-handling-policy=' "$f"; then launchers=$((launchers+1)); fi
+done
+if [ "$unsafe" = 1 ]; then
+  problem "发现关闭沙箱的启动器，请更新镜像并检查数据卷中的旧快捷方式。"
+elif [ "$launchers" = 0 ]; then
+  problem "未检测到生成的应用启动器。"
+else
+  ok "启动器未显式关闭沙箱。可在浏览器 chrome://sandbox 检查运行状态。"
+fi
+[ -x /config/.local/bin/claude ] && ok "Claude Code CLI 已安装" || problem "未找到可执行的 Claude Code CLI，请运行 box-update。"
+if [ -x /usr/bin/chatgpt ] && [ -x /config/Desktop/chatgpt.desktop ]; then
+  ok "ChatGPT（含 Codex）及桌面入口已安装"
+else
+  problem "未找到 ChatGPT（含 Codex）或桌面入口，请检查桌面镜像和启动器。"
+fi
+if [ -x /usr/bin/antigravity-app ] && [ -x /config/Desktop/antigravity-app.desktop ]; then
+  ok "Antigravity App 及桌面入口已安装"
+else
+  problem "未找到 Antigravity App 或桌面入口，请检查桌面镜像和启动器。"
+fi
+[ -x /config/Desktop/gemini-web.desktop ] && ok "Gemini 网页入口已安装" || problem "未找到 Gemini 网页入口。"
+check_cli() {
+  if [ -x "/config/Desktop/$1.desktop" ] &&
+     runuser -u abc -- env HOME=/config timeout 20 "/usr/local/bin/$2" --version >/dev/null 2>&1; then
+    ok "$3 及桌面入口已安装"
+  else
+    problem "$3 或桌面入口不可用，请运行 box-update。"
+  fi
+}
+check_cli codex-cli codex "Codex CLI"
+check_cli antigravity-cli agy "Antigravity CLI"
+check_cli gemini-cli gemini "Gemini CLI"
+challenge="$(curl -q -s --noproxy '*' -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/)"
+if [ "$challenge" = 401 ]; then
+  ok "网页桌面的匿名请求被拒绝（HTTP 401）"
+else
+  problem "网页桌面未返回预期的登录验证，请检查服务状态与密码配置。"
+fi
 
 hdr "6. 时间 / 地区 / 语言"
 echo "  TZ               ${TZ:-（未设置）}"
@@ -59,14 +118,18 @@ echo "  LANG / LC_ALL    ${LANG:-（未设置）} / ${LC_ALL:-（未设置）}"
 
 hdr "7. 网络与透明代理"
 echo "  DNS              $(grep -E '^nameserver' /etc/resolv.conf 2>/dev/null | awk '{print $2}' | paste -sd ', ' -)"
-echo "  明文代理变量     ${HTTP_PROXY:-（无，纯透明网关模式）}"
-ipinfo="$(curl -s -m 8 https://ipinfo.io/json 2>/dev/null || true)"
+if [ -n "${HTTP_PROXY:-}${HTTPS_PROXY:-}${ALL_PROXY:-}${http_proxy:-}${https_proxy:-}${all_proxy:-}" ]; then
+  warn "检测到代理环境变量（值已隐藏）"
+else
+  ok "未检测到代理环境变量"
+fi
+ipinfo="$(curl -qfsS -m 8 https://ipinfo.io/json 2>/dev/null | jq -er 'select(.ip | type == "string") | [.ip,.city,.region,.country,.timezone] | @tsv' 2>/dev/null)"
 if [ -n "$ipinfo" ]; then
-  ok "国外出口: $(echo "$ipinfo" | jq -r '"\(.ip) | \(.city), \(.region), \(.country) | \(.timezone)"' 2>/dev/null || echo "$ipinfo")"
+  ok "国外出口: $ipinfo"
 else
   warn "无法访问 ipinfo.io"
 fi
-cnip="$(curl -s -m 8 https://myip.ipip.net 2>/dev/null || true)"
+cnip="$(curl -qfsS -m 8 https://myip.ipip.net 2>/dev/null | grep -Eo '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -n1)"
 [ -n "$cnip" ] && ok "国内测速出口: $cnip" || warn "无法访问 myip.ipip.net"
 
 hdr "8. 身份与特征（不应出现开源后人人都知道的默认值或项目名）"
@@ -76,8 +139,8 @@ case "$h" in
   debian-desktop) warn "主机名是旧版本的固定默认值：$h（删掉 env 文件里的 BOX_HOSTNAME，启动脚本会重新生成）"; bad=1 ;;
   *) ok "主机名：$h" ;;
 esac
-if [ -s /config/.identity ]; then
-  ok "本机独立身份：$(. /config/.identity; echo "$VENDOR / $PRODUCT")（/config/.identity）"
+if [ -f /config/.identity ] && [ ! -L /config/.identity ] && [ -s /config/.identity ]; then
+  ok "本机独立身份文件存在（/config/.identity）"
 else
   warn "没有 /config/.identity：容器初始化没跑完？"; bad=1
 fi
@@ -98,7 +161,7 @@ sess="$(ps -eo pid,args | awk '$2 == "/usr/bin/xfce4-session" { print $1; exit }
 if [ -n "$sess" ]; then
   # 容器没有 SYS_PTRACE，root 也读不了别的用户进程的 environ，所以以会话所属用户的身份去读
   sess_user="$(ps -o user= -p "$sess" | tr -d ' ')"
-  leak="$(su -s /bin/sh "$sess_user" -c "cat /proc/$sess/environ" 2>/dev/null | tr '\0' '\n' | grep -E '^(BOX_|HOST_|TITLE=|LSIO_|SELKIES_(ENCODER|UI_TITLE|VIDEO))|ClaudeBox' | cut -d= -f1 | paste -sd ' ' -)"
+  leak="$(runuser -u "$sess_user" -- cat "/proc/$sess/environ" 2>/dev/null | tr '\0' '\n' | cut -d= -f1 | grep -E '^(PASSWORD$|CUSTOM_USER$|LICENSE_KEY$|BOX_|HOST_|TITLE$|LSIO_|SELKIES_(ENCODER|UI_TITLE|VIDEO))' | paste -sd ' ' -)"
   if [ -n "$leak" ]; then warn "桌面会话的环境变量里还有容器配置：$leak"; bad=1; else ok "桌面会话的环境变量已清理"; fi
 fi
 old_files="$(ls -d /etc/sudoers.d/claudebox /etc/profile.d/99-claudebox-env.sh /config/.config/autostart/claudebox-* \
@@ -107,4 +170,4 @@ old_files="$(ls -d /etc/sudoers.d/claudebox /etc/profile.d/99-claudebox-env.sh /
 [ "$bad" = 0 ] && ok "没有发现固定默认值或项目名"
 
 echo; echo "自检完成。请把第 1、2 部分和真机信息对比（Mac：关于本机；Windows：Get-CimInstance Win32_BIOS / ipconfig /all）。"
-. /usr/local/lib/notice.sh 2>/dev/null && { notice_hidden || notice_print; }
+exit "$failed"

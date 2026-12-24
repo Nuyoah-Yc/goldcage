@@ -9,11 +9,17 @@ ENV_FILE="${ENV_FILE:-.env}"   # 当前实例的配置文件，由 lib-instance.
 get_env() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -n1 | cut -d= -f2-; }
 
 set_env() {
-  local tmp; tmp="$(mktemp)"
-  awk -v k="$1" -v v="$2" '
-    !done && $0 ~ "^#?" k "=" { print k "=" v; done = 1; next }
+  # 值可能是密码，用标准输入传给 awk。临时文件在原目录创建，权限 600，最后原子替换。
+  local tmp
+  tmp="$(mktemp "$ENV_FILE.tmp.XXXXXX")" || fail "无法在 $ENV_FILE 旁创建临时文件"
+  if ! printf '%s\n' "$2" | awk -v k="$1" '
+    NR == 1 { v=$0; next }
+    $0 ~ "^#?" k "=" { if (!done) print k "=" v; done = 1; next }
     { print }
-    END { if (!done) print k "=" v }' "$ENV_FILE" > "$tmp" && mv "$tmp" "$ENV_FILE"
+    END { if (!done) print k "=" v }' - "$ENV_FILE" > "$tmp" || ! mv "$tmp" "$ENV_FILE"; then
+    rm -f "$tmp"
+    fail "无法写入 $ENV_FILE"
+  fi
 }
 
 # 把终端里拖进来的路径整理干净：去掉首尾空格、引号、转义空格的反斜杠，展开 ~

@@ -10,6 +10,6 @@ echo
 echo "提示：数据目录改了以后，之前的登录状态不会自动搬过去，需要重新登录（或者自己把旧目录里的文件拷过去）。"
 read -r -p "现在重启实例 $INSTANCE 让新目录生效？(Y/n) " yn
 if [[ "$yn" != [nN]* ]]; then
-  dc down >/dev/null 2>&1
+  dc down || fail "实例 $INSTANCE 停止失败，尚未应用新目录"
   exec "$(dirname "$0")/start.command" "$INSTANCE"
 fi

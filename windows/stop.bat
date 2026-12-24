@@ -1,6 +1,8 @@
 @echo off
+setlocal
 chcp 65001 >nul
-cd /d "%~dp0.."
-docker compose stop
-echo GoldCage 已停止（登录状态和设置会保留）。
-timeout /t 3 >nul
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0goldcage.ps1" -Action stop
+set "result=%errorlevel%"
+if not "%result%"=="0" pause
+if "%result%"=="0" timeout /t 3 >nul
+exit /b %result%

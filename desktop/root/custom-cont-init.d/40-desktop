@@ -1,0 +1,39 @@
+#!/usr/bin/with-contenv bash
+# 使用与桌面相同的缩放倍率。只同步底座生成的清单，保留构建时放入的项目图标。
+set -e
+H=/config
+if [ "$(id -u)" = 0 ]; then
+  WEB=/usr/share/selkies/web-fixed
+  dpr="${GDK_SCALE:-2}"
+  [[ "$dpr" =~ ^[0-9]+([.][0-9]+)?$ ]] || dpr=2
+  sed -i -E "s#/\*dpr\*/[0-9.]+/\*/dpr\*/#/*dpr*/${dpr}/*/dpr*/#" "$WEB/index.html"
+  if [ -f /usr/share/selkies/web/manifest.json ]; then
+    cp -f /usr/share/selkies/web/manifest.json "$WEB/manifest.json"
+  fi
+  printf '%s' "$WEB" > /run/s6/container_environment/SELKIES_WEB_ROOT
+  unset PASSWORD CUSTOM_USER LICENSE_KEY
+  exec runuser -u abc -- env HOME="$H" /bin/bash "$0"
+fi
+
+# 只清理旧版自动生成且内容未改的文件。两版模板均按 LF 换行计算摘要。
+for file in "$H/Desktop/关于本桌面·免费开源.txt" "$H/Desktop/免费开源·禁止商用.txt" \
+            "$H/Desktop/about-this-desktop.desktop" "$H/.local/share/applications/about-this-desktop.desktop"; do
+  [[ -f "$file" && ! -L "$file" ]] || continue
+  digest="$(sed 's/\r$//' "$file" | sha256sum)"
+  case "${digest%% *}" in
+    badaa3d171ca666826c29215f8e719426e40f554472cef15116609d3a5ddf1f6|\
+    70505e65656a839a33997372ceadb8bbb047f7c489ec51d06bb0795eefb3aa1e|\
+    9a237da7d58c2a87847f433f2aad3918fc21cae163edfbb1398d15676e41ca48|\
+    5f460ffe479944395d421502722e44af0c9b959e9ab5a0ebac877adff4baeaeb)
+      rm -f -- "$file" ;;
+  esac
+done
+
+mkdir -p "$H/.config/autostart"
+cat > "$H/.config/autostart/desktop-wallpaper.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Desktop Wallpaper
+Exec=/usr/local/bin/box-wallpaper
+X-GNOME-Autostart-enabled=true
+EOF

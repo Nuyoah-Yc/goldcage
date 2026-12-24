@@ -1,19 +1,37 @@
 #!/bin/bash
-# 生成用户级启动器：给 Chrome / Claude 桌面版加 --no-sandbox，并放一个"Claude Code"终端入口。
+# 浏览器和桌面应用使用自带的沙箱。宿主机不支持时不自动降级。
 # 写在 /config/.local/share/applications，优先级高于系统文件，软件升级不会覆盖。
+set -e
 H=/config
 APPS="$H/.local/share/applications"
-# 全流量已由 sing-box TUN 透明代理接管，不传明文 --proxy-server；仅保留沙箱、美区语言、HiDPI 与防 WebRTC 泄漏参数
+# sing-box TUN 接管网络，不在命令行传代理地址。
 SCALE="${GDK_SCALE:-$(cat /run/s6/container_environment/GDK_SCALE 2>/dev/null || echo 2)}"
+[[ "$SCALE" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "无效的桌面缩放倍率" >&2; exit 1; }
+if [ "$(id -u)" = 0 ]; then
+  unset PASSWORD CUSTOM_USER LICENSE_KEY
+  exec runuser -u abc -- env HOME="$H" GDK_SCALE="$SCALE" /bin/bash /usr/local/bin/box-launchers
+fi
 SCALE_FLAG=""; [ "$SCALE" != "1" ] && SCALE_FLAG=" --force-device-scale-factor=${SCALE}"
-EXTRA_FLAGS="--no-sandbox --lang=en-US --force-webrtc-ip-handling-policy=disable_non_proxied_udp${SCALE_FLAG}"
+EXTRA_FLAGS="--lang=en-US --force-webrtc-ip-handling-policy=disable_non_proxied_udp${SCALE_FLAG}"
 # Claude Desktop 在 XFCE 下需显式指定 gnome-libsecret，Electron safeStorage 才会持久化 OAuth token，避免每次重弹 Approve
-CLAUDE_FLAGS="${EXTRA_FLAGS} --password-store=gnome-libsecret"
+DESKTOP_FLAGS="${EXTRA_FLAGS} --password-store=gnome-libsecret"
 # Chrome/Chromium 额外加 --password-store=basic 避免刚开机时弹出 GNOME Keyring 解锁授权窗
 CHROME_FLAGS="${EXTRA_FLAGS} --password-store=basic --no-first-run --no-default-browser-check"
 mkdir -p "$APPS" "$H/Desktop"
 
+# 也处理升级后源文件已改名、只剩在数据卷里的旧启动器。只迁移本项目曾写入的命令。
+strip_sandbox_flag='/^Exec=/s/[[:blank:]]+"?--no-sandbox"?([[:blank:]]|$)/\1/g'
+for old in "$APPS"/{*[Cc]laude*,google-chrome,com.google.Chrome,chromium}.desktop \
+           "$H/Desktop"/{*[Cc]laude*,google-chrome,com.google.Chrome,chromium}.desktop; do
+  [ -f "$old" ] && [ ! -L "$old" ] || continue
+  if grep -q '^Exec=.*--no-sandbox --lang=en-US --force-webrtc-ip-handling-policy=disable_non_proxied_udp' "$old"; then
+    sed -i -E "$strip_sandbox_flag" "$old"
+  fi
+done
+
 for f in /usr/share/applications/*[Cc]laude*.desktop \
+         /usr/share/applications/chatgpt.desktop \
+         /usr/share/applications/antigravity-app.desktop \
          /usr/share/applications/google-chrome.desktop \
          /usr/share/applications/com.google.Chrome.desktop \
          /usr/share/applications/chromium.desktop; do
@@ -26,11 +44,15 @@ for f in /usr/share/applications/*[Cc]laude*.desktop \
   fi
   flags="$EXTRA_FLAGS"
   case "$base" in
-    *[Cc]laude*) flags="$CLAUDE_FLAGS" ;;
+    *[Cc]laude*|chatgpt.desktop|antigravity-app.desktop) flags="$DESKTOP_FLAGS" ;;
     *chrome*|*Chrome*|*chromium*) flags="$CHROME_FLAGS" ;;
   esac
-  # 在每一行 Exec= 的可执行文件后面插入沙箱、语言与防弹窗参数（已有则不重复）
-  sed -E "/--no-sandbox/!s#^(Exec=[^ ]+)#\1 ${flags}#" "$f" > "$APPS/$base"
+  # 包自带的主入口和右键菜单操作都需要处理。
+  sed -E -e "$strip_sandbox_flag" -e "s#^(Exec=(\"[^\"]+\"|[^[:space:]]+))#\1 ${flags}#" "$f" > "$APPS/$base"
+  # 沿用官方图标、%U 和 codex:// 协议处理器，菜单和桌面使用同一个入口。
+  if [ "$base" = chatgpt.desktop ]; then
+    sed -i 's/^Name=ChatGPT$/Name=Codex (ChatGPT)/' "$APPS/$base"
+  fi
   # 避免桌面同时出现 google-chrome.desktop 和 com.google.Chrome.desktop 两个重复图标
   [ "$base" = "com.google.Chrome.desktop" ] || cp "$APPS/$base" "$H/Desktop/"
 done
@@ -46,26 +68,50 @@ Categories=Development;
 EOF
 cp "$APPS/claude-code.desktop" "$H/Desktop/"
 
-BROWSER_BIN="/usr/bin/google-chrome-stable"
-[ -x "$BROWSER_BIN" ] || BROWSER_BIN="/usr/bin/chromium"
-cat > "$APPS/claude-duet.desktop" <<EOF
+cli_launcher() {
+  local file="$APPS/$1.desktop" name="$2" command="$3"
+  cat > "$file" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Claude Duet
-Comment=Open Claude Duet Workspace (Web App)
-Exec=${BROWSER_BIN} ${CHROME_FLAGS} --app=https://claude.ai/duet
+Name=$name
+Comment=Open $name in /workspace/code
+Exec=xfce4-terminal --working-directory=/workspace/code --title="$name" -e /usr/local/bin/$command
+Icon=utilities-terminal
+Terminal=false
+Categories=Development;
+EOF
+  cp "$file" "$H/Desktop/"
+}
+cli_launcher codex-cli "Codex CLI" codex
+cli_launcher antigravity-cli "Antigravity CLI" agy
+cli_launcher gemini-cli "Gemini CLI" gemini
+
+BROWSER_BIN="/usr/bin/google-chrome-stable"
+[ -x "$BROWSER_BIN" ] || BROWSER_BIN="/usr/bin/chromium"
+web_launcher() {
+  local file="$APPS/$1.desktop" name="$2" url="$3"
+  cat > "$file" <<EOF
+[Desktop Entry]
+Type=Application
+Name=$name
+Comment=Open $name in a browser window
+Exec=${BROWSER_BIN} ${CHROME_FLAGS} --app=$url
 Icon=web-browser
 Terminal=false
 Categories=Network;Office;
 EOF
-cp "$APPS/claude-duet.desktop" "$H/Desktop/"
+  cp "$file" "$H/Desktop/"
+}
+web_launcher claude-duet "Claude Duet" https://claude.ai/duet
+web_launcher gemini-web "Gemini (Web)" https://gemini.google.com/app
 
+# 保留旧文件名，升级已有数据卷时不会多出第二个更新图标。
 cat > "$APPS/claude-update.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=Update Claude
-Comment=Upgrade Claude Desktop, Claude Code CLI, Chrome, and Claude Extension
-Exec=xfce4-terminal --title="Update Claude" -e "bash -lc '/usr/local/bin/box-update; echo; read -rp \"Press Enter to close...\" _'"
+Name=Update Apps
+Comment=Update Claude, ChatGPT, Antigravity, command-line tools and browsers
+Exec=xfce4-terminal --title="Update Apps" -e "bash -lc '/usr/local/bin/box-update; rc=$?; echo; read -rp \"Press Enter to close...\" _; exit $rc'"
 Icon=system-software-update
 Terminal=false
 Categories=System;Utility;
@@ -79,26 +125,24 @@ if ! command -v google-chrome-stable >/dev/null && command -v chromium >/dev/nul
   cp -f "$SRC"/*.json "$H/.config/chromium/NativeMessagingHosts/" 2>/dev/null || true
 fi
 
-chmod +x "$H/Desktop/"*.desktop 2>/dev/null || true
+chmod +x "$H/Desktop"/{*[Cc]laude*,chatgpt,codex-cli,antigravity-app,antigravity-cli,gemini-cli,gemini-web,google-chrome,chromium}.desktop 2>/dev/null || true
 # 清理旧的桌面图标坐标缓存，让 XFCE 自动按整齐顺序重新排列桌面图标
 rm -f "$H/.config/xfce4/desktop"/icons.screen*.yaml "$H/.config/xfce4/desktop"/icons.screen*.rc 2>/dev/null || true
-chown -R 1000:1000 "$H/.local" "$H/Desktop" "$H/.config" 2>/dev/null || true
-
-# 若桌面会话已启动，立即把所有 .desktop 标记为 XFCE 信任启动器并刷新桌面图标排序
+# 若桌面会话已启动，刷新 XFCE 信任启动器和图标排序。
 if command -v gio >/dev/null 2>&1; then
-  su -s /bin/bash abc -c '
-    pid="$(pgrep -n xfce4-session 2>/dev/null || true)"
-    [ -n "$pid" ] || exit 0
-    eval "$(tr "\0" "\n" <"/proc/$pid/environ" 2>/dev/null | grep -E "^(DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS)=" | sed "s/^/export /")"
-    [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || exit 0
-    for f in /config/Desktop/*.desktop /config/.local/share/applications/*.desktop; do
-      [ -f "$f" ] || continue
-      sum="$(sha256sum "$f" | awk "{print \$1}")"
-      gio set -t string "$f" metadata::xfce-exe-checksum "$sum" 2>/dev/null || true
-    done
-    xfdesktop --quit >/dev/null 2>&1 || true
-    sleep 1
-    rm -f /config/.config/xfce4/desktop/icons.screen*.yaml /config/.config/xfce4/desktop/icons.screen*.rc 2>/dev/null || true
-    nohup xfdesktop >/dev/null 2>&1 </dev/null &
-  ' || true
+  pid="$(pgrep -n xfce4-session 2>/dev/null || true)"
+  [ -n "$pid" ] && [ -r "/proc/$pid/environ" ] || exit 0
+  while IFS= read -r -d '' entry; do
+    case "$entry" in DISPLAY=*|XAUTHORITY=*|DBUS_SESSION_BUS_ADDRESS=*) export "$entry" ;; esac
+  done < "/proc/$pid/environ"
+  [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || exit 0
+  for f in "$H"/{Desktop,.local/share/applications}/{*[Cc]laude*,chatgpt,codex-cli,antigravity-app,antigravity-cli,gemini-cli,gemini-web,google-chrome,com.google.Chrome,chromium}.desktop; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    sum="$(sha256sum "$f" | awk '{print $1}')"
+    gio set -t string "$f" metadata::xfce-exe-checksum "$sum" 2>/dev/null || true
+  done
+  xfdesktop --quit >/dev/null 2>&1 || true
+  sleep 1
+  rm -f "$H/.config/xfce4/desktop"/icons.screen*.yaml "$H/.config/xfce4/desktop"/icons.screen*.rc 2>/dev/null || true
+  nohup xfdesktop >/dev/null 2>&1 </dev/null &
 fi

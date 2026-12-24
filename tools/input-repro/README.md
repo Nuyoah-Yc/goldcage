@@ -8,6 +8,8 @@
 `lab.sh` 另起一块虚拟屏 `:99`、一个只监听 `127.0.0.1:3099` 的 Selkies，再起一个临时配置的测试 Chrome，打开 `page.html` 里的文本框。
 它不碰正在使用的桌面 `:1` 和端口 3000，测试 Chrome 不登录任何账号。
 
+默认在 `/tmp/input-lab` 工作。自定义 `LAB_DIR` 时请指定一个尚不存在的绝对路径。启动和停止只清理本脚本创建并标记的专用目录。若旧版留下无标记目录，请先检查内容，改用新路径即可保留原文件。
+
 ```bash
 ./lab.sh start              # 测试 Chrome 用 keysync（修复后）
 KEYSYNC=0 ./lab.sh start    # 测试 Chrome 不用 keysync（修复前，用来复现）

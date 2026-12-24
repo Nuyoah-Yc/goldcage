@@ -2,21 +2,32 @@
 # 每台安装各自的身份：首次启动时随机生成，存在数据卷里，之后每次启动都沿用，永不重新随机。
 # 目标是"每台都不一样、但每个值都像一台真实的商用电脑"，而不是所有安装共用一套固定值。
 # 想自定义：编辑 /config/.identity（root 才能读写），重启容器生效。
+set -e
+fail_identity() { echo "[init] 身份文件不是有效的普通文件，请检查 /config/.machine-id 和 /config/.identity" >&2; exit 1; }
+MID_FILE=/config/.machine-id
+ID_FILE=/config/.identity
+for file in "$MID_FILE" "$ID_FILE"; do
+  if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then fail_identity; fi
+done
+# 先在 root 私有目录写入，再替换目标。避免以 root 跟随可写数据卷里的链接。
+work="$(mktemp -d /run/desktop-identity.XXXXXXXX)"
+trap 'rm -f -- "$work/machine-id" "$work/identity"; rmdir -- "$work"' EXIT
 
 # 1) machine-id：随机 128 位，持久化
-MID_FILE=/config/.machine-id
 if [ ! -s "$MID_FILE" ]; then
-  od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$MID_FILE"
-  printf '\n' >> "$MID_FILE"
+  od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$work/machine-id"
+  printf '\n' >> "$work/machine-id"
+  mv -fT "$work/machine-id" "$MID_FILE"
 fi
-cp "$MID_FILE" /etc/machine-id
+machine_id="$(cat "$MID_FILE")"
+[[ "$machine_id" =~ ^[0-9a-fA-F]{32}$ ]] || fail_identity
+printf '%s\n' "$machine_id" > /etc/machine-id
 mkdir -p /var/lib/dbus
-cp "$MID_FILE" /var/lib/dbus/machine-id
+printf '%s\n' "$machine_id" > /var/lib/dbus/machine-id
 chmod 444 /etc/machine-id /var/lib/dbus/machine-id
 
 # 2) 硬件身份（DMI）：从常见商用机型里随机选一款，按该厂商真实的序列号格式生成
 #    序列号格式已按各厂商样本核对（样本集 yTvYOABzgw6gSu7g1YhaQb90）
-ID_FILE=/config/.identity
 rand() { od -An -N2 -tu2 /dev/urandom | tr -d ' '; }                 # 0–65535
 pick() { local s="$1" n="$2" out="" i; for ((i = 0; i < n; i++)); do out+="${s:$(( $(rand) % ${#s} )):1}"; done; printf '%s' "$out"; }
 DIG=0123456789; ALNUM=0123456789ABCDEFGHJKLMNPQRSTUVWXYZ; DELL=0123456789BCDFGHJKLMNPQRSTVWXYZ
@@ -50,12 +61,29 @@ if [ ! -s "$ID_FILE" ]; then
       "$VENDOR" "$PRODUCT" "$FAMILY" "$VERSION" "$BOARD" "$CHASSIS"
     printf 'BIOS_VENDOR=%q\nBIOS_VERSION=%q\nBIOS_DATE=%q\nSERIAL=%q\nBOARD_SERIAL=%q\nUUID=%q\n' \
       "$BIOS_VENDOR" "$BIOS_VERSION" "$BIOS_DATE" "$SERIAL" "$BOARD_SERIAL" "$UUID"
-  } > "$ID_FILE"
-  chmod 600 "$ID_FILE"; chown root:root "$ID_FILE"
+  } > "$work/identity"
+  chmod 600 "$work/identity"
+  mv -fT "$work/identity" "$ID_FILE"
   echo "[init] 已为这台安装生成独立的硬件身份（/config/.identity）"
 fi
-# shellcheck disable=SC1090
-. "$ID_FILE"
+
+# 旧文件用 printf %q 转义空格等字符。只读入已知字段，绝不把持久卷内容当 shell 代码运行。
+fields=(VENDOR PRODUCT FAMILY VERSION BOARD CHASSIS BIOS_VENDOR BIOS_VERSION BIOS_DATE SERIAL BOARD_SERIAL UUID)
+declare -A loaded=()
+while IFS='=' read -r key raw || [ -n "$key" ]; do
+  case "$key" in
+    VENDOR|PRODUCT|FAMILY|VERSION|BOARD|CHASSIS|BIOS_VENDOR|BIOS_VERSION|BIOS_DATE|SERIAL|BOARD_SERIAL|UUID) ;;
+    ''|'#'*) continue ;;
+    *) fail_identity ;;
+  esac
+  [ -z "${loaded[$key]+set}" ] || fail_identity
+  # read 默认还原反斜线转义，不做变量或命令替换。
+  IFS= read decoded <<< "$raw" || fail_identity
+  [ "$decoded" != "''" ] || decoded=
+  printf -v "$key" '%s' "$decoded"
+  loaded[$key]=1
+done < "$ID_FILE"
+[ "${#loaded[@]}" -eq "${#fields[@]}" ] || fail_identity
 
 # 3) Docker 虚拟机有 DMI 时，用内存盘覆盖层写入这套身份（见 compose.dmi.yaml）。
 # 容器没有 SYS_ADMIN 能力，任何人（包括 sudo）都卸不掉这个覆盖层。

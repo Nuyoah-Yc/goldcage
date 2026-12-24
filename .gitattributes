@@ -1,0 +1,17 @@
+* text=auto
+.env.example text eol=lf
+*.sh text eol=lf
+*.command text eol=lf
+windows/*.bat -text whitespace=cr-at-eol
+windows/*.ps1 -text whitespace=cr-at-eol
+desktop/Dockerfile text eol=lf
+mihomo/Dockerfile text eol=lf
+mihomo/**/*.js text eol=lf
+mihomo/**/*.css text eol=lf
+mihomo/**/*.html text eol=lf
+mihomo/*.py text eol=lf
+tests/*.py text eol=lf
+desktop/root/custom-cont-init.d/* text eol=lf
+desktop/root/usr/local/bin/* text eol=lf
+proxy/resolv.conf text eol=lf
+security/* text eol=lf

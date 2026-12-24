@@ -1,0 +1,41 @@
+#!/bin/bash
+# 构建和手动升级共用 Google 安装器的发布清单。验证新程序后再原子替换旧版。
+set -euo pipefail
+cd /
+arch="$(dpkg --print-architecture)"
+case "$arch" in
+  amd64) platform=linux-x64/cli_linux_x64.tar.gz ;;
+  arm64) platform=linux-arm/cli_linux_arm64.tar.gz ;;
+  *) echo "不支持的 Antigravity CLI 架构：$arch" >&2; exit 1 ;;
+esac
+
+bin=/usr/local/bin
+endpoint=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app
+fetch() {
+  curl -qfsSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 180 "$@"
+}
+manifest="$(fetch "$endpoint/manifests/linux_$arch.json")"
+version="$(jq -er '.version' <<<"$manifest")"
+url="$(jq -er '.url' <<<"$manifest")"
+digest="$(jq -er '.sha512' <<<"$manifest")"
+[[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ && "$digest" =~ ^[[:xdigit:]]{128}$ ]]
+[[ "$url" == https://storage.googleapis.com/antigravity-public/antigravity-cli/"$version"-*/"$platform" ]]
+
+check_version() {
+  local output
+  output="$(runuser -u abc -- env HOME=/tmp timeout 20 "$1" --version 2>&1)" || return 1
+  grep -Fqw -e "$version" -e "v$version" <<<"$output"
+}
+if [ -x "$bin/agy" ] && check_version "$bin/agy"; then
+  exit 0
+fi
+
+stage="$(mktemp -d "$bin/.agy.XXXXXXXX")"
+trap 'rm -f -- "$stage/release.tar.gz" "$stage/agy"; rmdir -- "$stage"' EXIT
+fetch -o "$stage/release.tar.gz" "$url"
+echo "$digest  $stage/release.tar.gz" | sha512sum -c - >/dev/null
+tar -xOzf "$stage/release.tar.gz" antigravity > "$stage/agy"
+chmod 755 "$stage/agy"
+chmod 711 "$stage"
+check_version "$stage/agy"
+mv -fT -- "$stage/agy" "$bin/agy"

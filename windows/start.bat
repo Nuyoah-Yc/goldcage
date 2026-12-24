@@ -1,4 +1,7 @@
 @echo off
-rem 双击启动 GoldCage（第一次运行会生成配置、询问代理端口和数据目录）
+setlocal
+chcp 65001 >nul
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0goldcage.ps1" -Action start
-if errorlevel 1 pause
+set "result=%errorlevel%"
+if not "%result%"=="0" pause
+exit /b %result%

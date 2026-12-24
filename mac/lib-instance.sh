@@ -8,30 +8,11 @@
 # 配置格式修订：yyzjjeYv1BO0Kta9lWOL4_sL
 
 INSTANCES_DIR="instances"
+DEFAULT_DESKTOP_IMAGE="goldcage-desktop:2"
 # shellcheck source=lib-dirs.sh
 . mac/lib-dirs.sh   # get_env / set_env / setup_dirs，都作用于 $ENV_FILE
 
 fail() { echo; echo "✗ $*"; [ -t 0 ] && { echo "按回车关闭"; read -r; }; exit 1; }
-
-# ---------- 署名声明 ----------
-# GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」）。
-# 作者自用：.env 里 LICENSE_KEY 的 SHA-256 等于下面的值时不显示。其他人请保留署名。
-NOTICE_OWNER_SHA256=2f1792f6f93acdbae1c68d219296b179a6f3851d2bb3b49c6e14f055606a66d7
-# 作者自用：不显示署名声明，也不在桌面放图标
-is_author() {
-  local k
-  k="$(grep -E '^LICENSE_KEY=' .env 2>/dev/null | tail -n1 | cut -d= -f2-)"
-  [ -n "$k" ] && [ "$(printf %s "$k" | shasum -a 256 | cut -d' ' -f1)" = "$NOTICE_OWNER_SHA256" ]
-}
-show_notice() {
-  if is_author; then return 0; fi
-  echo
-  echo "────────────────────────────────────────────────────────────"
-  echo " GoldCage 金丝笼 · 免费、源码公开的 Claude 隔离桌面方案"
-  echo " 作者 jidouqie · 欢迎抖音关注「吉豆茄」"
-  echo " 源码：https://github.com/jidouqie/goldcage"
-  echo "────────────────────────────────────────────────────────────"
-}
 
 instance_list() {
   echo default
@@ -42,12 +23,99 @@ instance_list() {
 # 切换到某个实例：设置 INSTANCE / ENV_FILE / PROJECT
 instance_use() {
   INSTANCE="$1"
+  USE_DMI=0
   if [ "$INSTANCE" = default ]; then ENV_FILE=".env"; PROJECT="goldcage"
   else ENV_FILE="$INSTANCES_DIR/$INSTANCE/.env"; PROJECT="goldcage-$INSTANCE"; fi
   [ -f "$ENV_FILE" ] || { echo "找不到实例 $INSTANCE 的配置：$ENV_FILE"; return 1; }
 }
 
-dc() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" "$@"; }
+# Compose 项目名固定。另一份检出目录可能用了相同的名字，不能接管或停止它。
+verify_project() {
+  local roots root here
+  here="$(pwd -P)" || return 1
+  roots="$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" \
+    --format '{{.Label "com.docker.compose.project.working_dir"}}')" || return 1
+  while IFS= read -r root; do
+    [ -n "$root" ] || continue
+    if [ "$root" != "$here" ] && [ "$root" != "$PWD" ]; then
+      echo "项目 $PROJECT 的容器来自其他目录（$root），请在原目录管理。" >&2
+      return 1
+    fi
+  done <<< "$roots"
+}
+
+# 只给本次命令选择附加文件，不改写项目目录里的用户配置。
+dc() (
+  local files=(-f compose.yaml) override
+  case "$1" in stop|down|up|start|exec) verify_project || return 1 ;; esac
+  for override in compose.override.yaml compose.override.yml; do
+    [ -f "$override" ] || continue
+    # 旧版本把 DMI 文件复制到这里。忽略文件头注释，避免重复加载。
+    if ! cmp -s <(sed '/^#/d' "$override") <(sed '/^#/d' compose.dmi.yaml); then
+      files+=(-f "$override")
+    fi
+    break
+  done
+  if [ "$USE_DMI" = 1 ]; then files+=(-f compose.dmi.yaml); fi
+  # 终端里的同名变量不能让实例串用密码或共享目录。
+  unset DESKTOP_USER DESKTOP_PASSWORD SKILLS_DIR DESKTOP_DIR DOWNLOADS_DIR CODE_DIR
+  unset DATA_DIR DATA_VOLUME DESKTOP_PORT DESKTOP_BIND DESKTOP_HTTPS_PORT DESKTOP_ALLOWED_ORIGINS
+  unset BOX_HOSTNAME SINGBOX_CONFIG
+  case "$1" in
+    stop|down|ps|config|exec)
+      # 这些命令不会创建容器。允许旧配置在首次升级前停止和检查，不写回占位值。
+      [ -n "$(get_env DESKTOP_PASSWORD)" ] || export DESKTOP_PASSWORD=unused-for-readonly
+      [ -n "$(get_env BOX_HOSTNAME)" ] || export BOX_HOSTNAME=desktop
+      ;;
+  esac
+  docker compose -p "$PROJECT" --env-file "$ENV_FILE" "${files[@]}" "$@"
+)
+
+# 本机浏览器始终访问回环地址。只有实例配置明确指定时才向其他设备发布。
+read_bindings() {
+  local port
+  BIND_ADDRESS="$(get_env DESKTOP_BIND)"; BIND_ADDRESS="${BIND_ADDRESS:-127.0.0.1}"
+  HTTPS_PORT="$(get_env DESKTOP_HTTPS_PORT)"
+  port="$(get_env DESKTOP_PORT)"; port="${port:-3000}"
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$port" -le 65535 ] \
+    || fail "$ENV_FILE 中 DESKTOP_PORT 必须在 1 到 65535 之间"
+  case "$BIND_ADDRESS" in
+    127.0.0.1|0.0.0.0) ;;
+    *) fail "$ENV_FILE 中 DESKTOP_BIND 只能是 127.0.0.1 或 0.0.0.0" ;;
+  esac
+  if [ -n "$HTTPS_PORT" ]; then
+    [[ "$HTTPS_PORT" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$HTTPS_PORT" -le 65535 ] \
+      || fail "$ENV_FILE 中 DESKTOP_HTTPS_PORT 必须在 1 到 65535 之间"
+    [ "$HTTPS_PORT" != "$port" ] || fail "$ENV_FILE 中 HTTP 和 HTTPS 端口不能相同"
+  fi
+}
+
+read_credentials() {
+  local LC_ALL=C
+  read_bindings
+  LOGIN_USER="$(get_env DESKTOP_USER)"; LOGIN_USER="${LOGIN_USER:-desktop}"
+  LOGIN_PASSWORD="$(get_env DESKTOP_PASSWORD)"
+  [[ "$LOGIN_USER" =~ ^[A-Za-z0-9._-]+$ ]] || fail "$ENV_FILE 中 DESKTOP_USER 格式不正确"
+  if [ -n "$LOGIN_PASSWORD" ]; then
+    [[ "$LOGIN_PASSWORD" =~ ^[A-Za-z0-9._~-]{16,}$ ]] || fail "$ENV_FILE 中 DESKTOP_PASSWORD 至少需要 16 位，只可用英文字母、数字及 . _ ~ -"
+  fi
+}
+
+ensure_credentials() {
+  local generated=0
+  read_credentials
+  chmod 600 "$ENV_FILE" || fail "无法限制 $ENV_FILE 的访问权限"
+  if [ -z "$LOGIN_PASSWORD" ]; then
+    LOGIN_PASSWORD="$(openssl rand -hex 24)" || fail "无法生成桌面密码，请检查 openssl"
+    [[ "$LOGIN_PASSWORD" =~ ^[a-f0-9]{48}$ ]] || fail "桌面密码生成失败"
+    set_env DESKTOP_PASSWORD "$LOGIN_PASSWORD"
+    generated=1
+  fi
+  echo "桌面用户名：$LOGIN_USER，密码保存在 $ENV_FILE 的 DESKTOP_PASSWORD 中。"
+  if [ "$generated" = 1 ] && [ -t 1 ]; then
+    printf '首次生成的桌面密码：%s（请妥善保存，勿分享截图）\n' "$LOGIN_PASSWORD"
+  fi
+}
 
 port_of() { ( instance_use "$1" >/dev/null 2>&1 && p="$(get_env DESKTOP_PORT)" && echo "${p:-3000}" ); }
 
@@ -90,32 +158,35 @@ gen_hostname() {
 # 旧版本 .env.example / compose 的固定默认值：碰到就当成没设置，重新生成
 is_old_default_hostname() { case "$1" in ""|debian-desktop) return 0 ;; esac; return 1; }
 
+# 只读解析数据卷名，供启动和重建前检查共用。
+volume_name() {
+  local v
+  v="$(get_env DATA_VOLUME)"
+  if [ -n "$v" ]; then echo "$v"
+  elif [ "$INSTANCE" != default ]; then echo "desktop-${INSTANCE}_config"
+  elif docker volume inspect claudebox-home >/dev/null 2>&1; then echo claudebox-home
+  else echo desktop_config; fi
+}
+
 # 确保当前实例有自己的主机名和数据卷名（只在缺失或还是旧默认值时生成，之后保持不变）
 ensure_identity() {
-  local h v
+  local h
   h="$(get_env BOX_HOSTNAME)"
   if is_old_default_hostname "$h"; then
     h="$(gen_hostname)"; set_env BOX_HOSTNAME "$h"
     echo "  已为实例 $INSTANCE 生成主机名：$h"
   fi
-  v="$(get_env DATA_VOLUME)"
-  if [ -z "$v" ]; then
-    if [ "$INSTANCE" = default ] && docker volume inspect claudebox-home >/dev/null 2>&1; then
-      v=claudebox-home      # 旧安装：沿用已有数据卷，登录状态不丢
-    elif [ "$INSTANCE" = default ]; then
-      v=desktop_config
-    else
-      v="desktop-${INSTANCE}_config"
-    fi
-    set_env DATA_VOLUME "$v"
-  fi
+  if [ -z "$(get_env DATA_VOLUME)" ]; then set_env DATA_VOLUME "$(volume_name)"; fi
 }
 
 # ---------- 新建实例 ----------
 
 port_in_use() {
   local p="$1" i
-  for i in $(instance_list); do [ "$(port_of "$i")" = "$p" ] && return 0; done
+  for i in $(instance_list); do
+    [ "$(port_of "$i")" = "$p" ] && return 0
+    (instance_use "$i" >/dev/null 2>&1 && [ "$(get_env DESKTOP_HTTPS_PORT)" = "$p" ]) && return 0
+  done
   lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1
 }
 
@@ -124,24 +195,29 @@ free_port() { local p=3100; while port_in_use "$p"; do p=$((p + 1)); done; echo 
 new_instance() {
   local name="$1" dir base_env base_sb port cur
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,19}$ ]] || fail "实例名只能用小写字母、数字和连字符，最多 20 个字符：$name"
-  [ "$name" != default ] || fail "default 是默认实例的名字，请换一个"
+  case "$name" in default|all) fail "$name 是保留名字，请换一个" ;; esac
   dir="$INSTANCES_DIR/$name"
   [ ! -e "$dir" ] || fail "实例 $name 已经存在：$dir"
 
   base_env=".env"; [ -f "$base_env" ] || base_env=".env.example"
   base_sb="proxy/sing-box.json"; [ -f "$base_sb" ] || base_sb="proxy/sing-box.json.example"
-  mkdir -p "$dir" || fail "无法创建 $dir"
-  cp "$base_env" "$dir/.env"
-  cp "$base_sb" "$dir/sing-box.json"
-  chmod 600 "$dir/.env"
+  (umask 077; mkdir -p "$dir") || fail "无法创建 $dir"
+  # 只沿用通用设置，避免把默认实例的登录凭据、数据或宿主机目录带入新实例。
+  ( umask 077
+    awk '/^(BOX_TZ|BOX_LANG|BOX_SCALE|MEM_LIMIT|UI_TITLE|SELKIES_USE_CSS_SCALING|DESKTOP_IMAGE|DESKTOP_USER)=/' \
+      "$base_env" > "$dir/.env" && cp "$base_sb" "$dir/sing-box.json"
+  ) || fail "创建实例 $name 的配置失败"
 
   instance_use "$name" || fail "实例配置创建失败"
   port="$(free_port)"
   set_env DESKTOP_PORT "$port"
+  set_env DESKTOP_BIND 127.0.0.1
+  set_env DESKTOP_HTTPS_PORT ""
   set_env BOX_HOSTNAME "$(gen_hostname)"
   set_env DATA_VOLUME "desktop-${name}_config"
   set_env SINGBOX_CONFIG "./$dir/sing-box.json"
   set_env DATA_DIR ""      # 数据放在这套自己的 Docker 数据卷里
+  ensure_credentials
 
   local cur_host def
   cur_host="$(sed -nE '/"outbounds"/,/\}/ s/.*"server": "([^"]*)".*/\1/p' "$dir/sing-box.json" | head -n1)"
@@ -155,6 +231,7 @@ new_instance() {
 
   echo
   echo "  已创建实例 ${name}：端口 ${port}，主机名 $(get_env BOX_HOSTNAME)，数据卷 $(get_env DATA_VOLUME)"
+  echo "  宿主机共享目录默认关闭；如需共享，请编辑 $dir/.env。"
   echo "  提示：每多开一套，建议在 Docker Desktop 里多分配 4–6 GB 内存，并按需调低 $dir/.env 里的 MEM_LIMIT。"
 }
 
@@ -225,13 +302,15 @@ first_run_default() {
   fi
 }
 
-# Docker 虚拟机里有 DMI 硬件信息时，启用伪造覆盖层（对所有实例生效）
+# test 返回 1 仅表示目录不存在；镜像或 Docker 异常不能当作无需覆盖。
 apply_dmi_override() {
-  local img
-  rm -f compose.override.yaml
-  img="$(get_env DESKTOP_IMAGE)"; img="${img:-goldcage-desktop:latest}"
-  if docker run --rm --entrypoint test "$img" -d /sys/devices/virtual/dmi/id 2>/dev/null; then
-    cp compose.dmi.yaml compose.override.yaml
+  local status
+  USE_DMI=0
+  if docker run --rm --network none --entrypoint test "$1" -d /sys/devices/virtual/dmi/id; then
+    USE_DMI=1
+  else
+    status=$?
+    [ "$status" = 1 ] || { echo "DMI 检查失败（Docker 返回 $status）" >&2; return 1; }
   fi
 }
 
@@ -241,7 +320,7 @@ legacy_running() { [ "$INSTANCE" = default ] && [ -n "$(docker ps -aq --filter l
 legacy_down() {
   if legacy_running; then
     echo "  发现改名前的旧容器（项目 claudebox），先移除（数据卷保留）..."
-    docker compose -p claudebox --env-file "$ENV_FILE" down >/dev/null 2>&1 || true
+    PROJECT=claudebox dc down
   fi
 }
 
@@ -252,14 +331,58 @@ open_desktop() {
   else open "http://127.0.0.1:$1"; fi
 }
 
+# 核对本项目实际运行的桌面、网关和绑定地址。主机只发匿名请求，密码只经
+# Docker 的标准输入交给目标容器里的 curl，不出现在命令行或浏览器 URL 中。
+desktop_ready() {
+  local port="$1" expected="${2:-}" desktop net mode http expected_https=""
+  desktop="$(dc ps --status running -q desktop 2>/dev/null)" && [ -n "$desktop" ] || return 1
+  [ "$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$desktop" 2>/dev/null)" = healthy ] || return 1
+  net="$(dc ps --status running -q net 2>/dev/null)" && [ -n "$net" ] || return 1
+  net="$(docker inspect -f '{{if .State.Health}}{{if eq .State.Health.Status "healthy"}}{{.Id}}{{end}}{{end}}' "$net" 2>/dev/null)" && [ -n "$net" ] || return 1
+  # 关闭 HTTPS 后也要检查旧映射是否已撤销。
+  if [ -n "$HTTPS_PORT" ]; then expected_https="$BIND_ADDRESS:$HTTPS_PORT"; fi
+  [ "$(docker port "$net" 3000/tcp 2>/dev/null)" = "$BIND_ADDRESS:$port" ] || return 2
+  [ "$(docker port "$net" 3001/tcp 2>/dev/null)" = "$expected_https" ] || return 2
+  mode="$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$desktop" 2>/dev/null)" || return 1
+  [ "$mode" = "container:$net" ] || return 1
+  if [ -n "$expected" ]; then
+    [ "$(docker inspect -f '{{.Image}}' "$desktop" 2>/dev/null)" = "$expected" ] || return 1
+  fi
+  curl -q --noproxy '*' -s -m 3 -D - -o /dev/null "http://127.0.0.1:$port/" |
+    awk 'NR == 1 && $2 == 401 { denied=1 }
+         tolower($0) ~ /^www-authenticate:[[:space:]]*basic[[:space:]]/ { basic=1 }
+         END { exit !(denied && basic) }' || return 1
+  http="$(printf 'user = "%s:%s"\n' "$LOGIN_USER" "$LOGIN_PASSWORD" |
+    docker exec -i "$desktop" curl -q --config - --noproxy '*' -s -m 3 -o /dev/null \
+      -w '%{http_code}' http://127.0.0.1:3000/ 2>/dev/null)" || return 1
+  [ "$http" = 200 ]
+}
+
+wait_desktop() {
+  local start=$SECONDS
+  while [ $((SECONDS - start)) -lt "$2" ]; do
+    desktop_ready "$1" "${3:-}" && return 0
+    if [ "$?" = 2 ]; then
+      echo "端口映射异常，请核对 $ENV_FILE 中的 DESKTOP_BIND、DESKTOP_PORT、DESKTOP_HTTPS_PORT 和 Compose 覆盖文件。" >&2
+      return 2
+    fi
+    sleep 2
+  done
+  return 1
+}
+
 start_instance() {
-  local port img t0 told
+  local port img image_id
   instance_use "$1" || fail "没有这个实例：$1"
   port="$(get_env DESKTOP_PORT)"; port="${port:-3000}"
   echo
   echo "======== 实例 $INSTANCE ========"
-  # 容器常驻后台：已经在运行就直接打开窗口
-  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$port"; then
+  verify_project || fail "无法确认实例 $INSTANCE 的归属"
+  ensure_credentials
+  img="$(get_env DESKTOP_IMAGE)"; img="${img:-$DEFAULT_DESKTOP_IMAGE}"
+  image_id="$(docker image inspect -f '{{.Id}}' "$img" 2>/dev/null)" || image_id=""
+  # 旧版本镜像或免密桌面交给 compose up 更新。
+  if [ -n "$image_id" ] && desktop_ready "$port" "$image_id"; then
     echo "实例 $INSTANCE 已在运行，正在打开桌面..."
     open_desktop "$port"
     return 0
@@ -267,24 +390,20 @@ start_instance() {
   setup_dirs
   ensure_identity
   # 平时直接用本机已有的镜像启动，不检查更新（更新镜像请双击 mac/rebuild.command）；只有第一次没有镜像时才构建
-  img="$(get_env DESKTOP_IMAGE)"; img="${img:-goldcage-desktop:latest}"
-  if ! docker image inspect "$img" >/dev/null 2>&1; then
+  if [ -z "$image_id" ]; then
     echo "第一次运行要下载并构建桌面镜像（约 6 GB），通常需要 10–30 分钟，请不要关闭这个窗口。"
     dc build || fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
+    image_id="$(docker image inspect -f '{{.Id}}' "$img")" || fail "找不到构建后的镜像 $img"
   fi
-  apply_dmi_override
-  docker volume create "$(get_env DATA_VOLUME)" >/dev/null 2>&1 || true
-  legacy_down
+  apply_dmi_override "$img" || fail "无法检查 DMI，已取消启动"
+  docker volume create "$(get_env DATA_VOLUME)" >/dev/null || fail "无法创建数据卷"
+  legacy_down || fail "清理旧版容器失败"
   dc up -d || fail "启动失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
-  echo "等待桌面就绪..."
-  t0=$SECONDS; told=0
-  while [ $((SECONDS - t0)) -lt 300 ]; do
-    curl -s -o /dev/null -m 2 "http://127.0.0.1:$port" && break
-    sleep 2
-    if [ "$told" = 0 ] && [ $((SECONDS - t0)) -gt 30 ]; then
-      echo "（新数据卷第一次启动时，要在桌面里装好 Claude Code，网络慢时需要几分钟）"; told=1
-    fi
-  done
+  echo "等待桌面和登录验证就绪，首次安装可能需要几分钟..."
+  wait_desktop "$port" 300 "$image_id" || {
+    [ "$?" = 2 ] && fail "实例 $INSTANCE 端口映射不符合配置，未打开桌面"
+    fail "实例 $INSTANCE 等待超时，请检查容器日志、端口 $port 和 $ENV_FILE 中的登录设置"
+  }
   open_desktop "$port"
   echo "实例 $INSTANCE 已启动：http://127.0.0.1:$port"
 }
@@ -292,7 +411,7 @@ start_instance() {
 # ---------- 桌面图标 ----------
 # 第一次启动成功后，在桌面放一个「GoldCage 金丝笼」小程序，双击直接用 Chrome 的独立窗口打开桌面网页
 # （Docker Desktop 开机自启、容器常驻后台，所以不经过脚本）。端口变了会自动更新；
-# 用户自己删掉后不再放回（默认实例的 .env 里记 DESKTOP_SHORTCUT=1）；作者自用时不放。
+# 用户自己删掉后不再放回（默认实例的 .env 里记 DESKTOP_SHORTCUT=1）。
 # shellcheck disable=SC2016  # 生成的小程序里 $URL 要原样保留
 desktop_app_script() {
   printf '%s\n' '#!/bin/bash' \
@@ -302,17 +421,27 @@ desktop_app_script() {
     'else open "$URL"; fi'
 }
 
+refresh_desktop_icon() {
+  local app="$1" icon="$1/Contents/Resources/GoldCage.icns" src=docs/assets/avatar.png
+  [ -f "$src" ] || return 0
+  if [ ! -s "$icon" ] || [ "$src" -nt "$icon" ]; then
+    sips -s format icns "$src" --out "$icon" >/dev/null 2>&1 && touch "$app" || true
+  fi
+}
+
 ensure_desktop_app() {
-  local app="$HOME/Desktop/GoldCage 金丝笼.app" exe port want img saved="$ENV_FILE" isnew=1
+  local app="$HOME/Desktop/GoldCage 金丝笼.app" exe port want saved="$ENV_FILE" isnew=1
   [ -d "$HOME/Desktop" ] || return 0
-  if is_author; then return 0; fi
   exe="$app/Contents/MacOS/GoldCage"
   ENV_FILE=.env
   port="$(get_env DESKTOP_PORT)"
   want="$(desktop_app_script "http://127.0.0.1:${port:-3000}")"
   if [ -d "$app" ]; then
     isnew=0
-    if [ "$(cat "$exe" 2>/dev/null)" = "$want" ]; then ENV_FILE="$saved"; return 0; fi
+    if [ "$(cat "$exe" 2>/dev/null)" = "$want" ]; then
+      refresh_desktop_icon "$app"
+      ENV_FILE="$saved"; return 0
+    fi
   elif [ -n "$(get_env DESKTOP_SHORTCUT)" ]; then
     ENV_FILE="$saved"; return 0
   fi
@@ -336,12 +465,7 @@ ensure_desktop_app() {
 EOS
   printf '%s\n' "$want" > "$exe"
   chmod 755 "$exe"
-  # 图标：sips 不能直接把 180px 的 PNG 转成 icns，先放大到 256px 再转
-  img="$(mktemp -d)"
-  sips -z 256 256 docs/assets/apple-touch-icon.png --out "$img/icon.png" >/dev/null 2>&1 \
-    && sips -s format icns "$img/icon.png" --out "$app/Contents/Resources/GoldCage.icns" >/dev/null 2>&1 || true
-  rm -rf "$img"
-  touch "$app"
+  refresh_desktop_icon "$app"
   set_env DESKTOP_SHORTCUT 1
   ENV_FILE="$saved"
   if [ "$isnew" = 1 ]; then echo "已在桌面放了「GoldCage 金丝笼」图标，以后双击它就能直接打开。"; fi

@@ -1,20 +1,13 @@
-﻿# GoldCage Windows 控制脚本（由 start.bat / config.bat 调用）
+﻿# GoldCage Windows 控制脚本（由同目录的 .bat 调用）
 #   -Action start  ：已在运行就直接打开窗口；否则启动（第一次运行、或保存的目录在这台电脑上不存在时询问目录）
 #   -Action config ：重新设置目录，然后重启
 #   修订：qGfMmHo-LjKCFXmV22SXjxnX
-#   -Action rebuild：拉取最新的基础镜像并重建桌面镜像，然后重启（由 rebuild.bat 调用）
-param([ValidateSet('start', 'config', 'rebuild')][string]$Action = 'start')
-
-$ErrorActionPreference = 'Continue'
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-$Root = Split-Path -Parent $PSScriptRoot
-Set-Location $Root
-$EnvFile = Join-Path $Root '.env'
+#   -Action rebuild：拉取固定摘要的基础镜像并重建桌面镜像，然后重启（由 rebuild.bat 调用）
+param([ValidateSet('start', 'config', 'rebuild', 'stop', 'update', 'check')][string]$Action = 'start')
 
 function Fail($msg) {
     Write-Host ""
     Write-Host "✗ $msg" -ForegroundColor Red
-    Read-Host "按回车关闭" | Out-Null
     exit 1
 }
 
@@ -27,14 +20,40 @@ function Get-EnvValue([string]$Key) {
     return $line.Substring($Key.Length + 1)        # 可能是空字符串
 }
 
+# 与 Compose 使用相同的优先级，避免检查、写入不同实例的代理配置。
+function Get-ComposeValue([string]$Key) {
+    $value = [Environment]::GetEnvironmentVariable($Key)
+    if ($null -ne $value) { return $value }
+    return ([string](Get-EnvValue $Key)).Trim().Trim('"').Trim("'")
+}
+
+function Test-MihomoEnabled {
+    $profiles = (Get-ComposeValue 'COMPOSE_PROFILES') -split '\s*,\s*'
+    return ($profiles -ccontains 'mihomo' -or $profiles -contains '*')
+}
+
+function Test-WindowsMihomoEnabled {
+    if ((Get-ComposeValue 'MIHOMO_WINDOWS') -ne '1') { return $false }
+    if (Test-MihomoEnabled) { Fail 'MIHOMO_WINDOWS=1 与 COMPOSE_PROFILES=mihomo 不能同时启用。' }
+    return $true
+}
+
+function Invoke-WindowsMihomo([ValidateSet('start', 'stop', 'status')][string]$Operation) {
+    if (-not (Get-Command python -ErrorAction SilentlyContinue)) { Fail 'Windows 版 Mihomo 需要 Python。' }
+    python -B (Join-Path $Root 'mihomo/native.py') $Operation
+    if ($LASTEXITCODE -ne 0) { Fail "Windows 版 Mihomo 执行 $Operation 失败，请检查上面的错误信息。" }
+}
+
 function Set-EnvValue([string]$Key, [string]$Value) {
     $lines = [System.Collections.Generic.List[string]]::new()
     foreach ($l in Get-EnvLines) { $lines.Add($l) }
-    $done = $false
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        if (-not $done -and $lines[$i] -match "^#?$Key=") { $lines[$i] = "$Key=$Value"; $done = $true }
+    # 和读取时一样，优先更新最后一个生效值，避免模板里的注释挡住用户追加的设置。
+    $index = -1
+    for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+        if ($lines[$i] -match "^$Key=") { $index = $i; break }
+        if ($index -lt 0 -and $lines[$i] -match "^#$Key=") { $index = $i }
     }
-    if (-not $done) { $lines.Add("$Key=$Value") }
+    if ($index -ge 0) { $lines[$index] = "$Key=$Value" } else { $lines.Add("$Key=$Value") }
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [IO.File]::WriteAllText($EnvFile, (($lines -join "`n") + "`n"), $utf8NoBom)
 }
@@ -169,14 +188,6 @@ function Get-Browser {
     ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
 }
 
-# 作者自用（.env 里 LICENSE_KEY 的 SHA-256 对得上）：不显示署名声明，也不在桌面放图标
-function Test-AuthorMode {
-    $k = Get-EnvValue 'LICENSE_KEY'
-    if (-not $k) { return $false }
-    $kh = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($k)) | ForEach-Object { $_.ToString('x2') })
-    return ($kh -eq '2f1792f6f93acdbae1c68d219296b179a6f3851d2bb3b49c6e14f055606a66d7')
-}
-
 # 和 Mac 版一样用独立的应用窗口打开，并且最大化（桌面分辨率跟着窗口走）：优先 Chrome，其次 Edge（Windows 10/11 自带），都没有时用默认浏览器
 function Open-Desktop([string]$url) {
     $browser = Get-Browser
@@ -188,10 +199,9 @@ function Open-Desktop([string]$url) {
 
 # 桌面图标「GoldCage 金丝笼」：第一次启动成功后放一个，双击直接用浏览器的独立窗口打开桌面网页
 # （Docker Desktop 开机自启、容器常驻后台，所以不经过脚本）。项目搬家、端口或浏览器变了会自动更新；
-# 用户自己删掉后不再放回（.env 里记 DESKTOP_SHORTCUT=1）；作者自用时不放
+# 用户自己删掉后不再放回（.env 里记 DESKTOP_SHORTCUT=1）。
 function Update-DesktopShortcut([string]$url) {
     try {
-        if (Test-AuthorMode) { return }
         $browser = Get-Browser
         if (-not $browser) { return }
         $desk = [Environment]::GetFolderPath('Desktop')
@@ -204,7 +214,9 @@ function Update-DesktopShortcut([string]$url) {
         $isNew = -not (Test-Path -LiteralPath $lnk)
         if (-not $isNew) {
             $cur = $ws.CreateShortcut($lnk)
-            if ($cur.TargetPath -eq $browser -and $cur.Arguments -eq $arguments -and $cur.IconLocation -eq $iconLoc) { return }
+            # 即使路径不变，图标文件更新后也要重新保存快捷方式。
+            $iconUpdated = [IO.File]::GetLastWriteTimeUtc($icon) -gt [IO.File]::GetLastWriteTimeUtc($lnk)
+            if (-not $iconUpdated -and $cur.TargetPath -eq $browser -and $cur.Arguments -eq $arguments -and $cur.IconLocation -eq $iconLoc) { return }
         } elseif (Get-EnvValue 'DESKTOP_SHORTCUT') {
             return
         }
@@ -250,20 +262,221 @@ function Ensure-Identity {
         if ($LASTEXITCODE -eq 0) { $vol = 'claudebox-home' } else { $vol = 'desktop_config' }
         Set-EnvValue 'DATA_VOLUME' $vol
     }
-    docker volume create $vol *> $null
+}
+
+function New-DesktopPassword {
+    $bytes = New-Object byte[] 24
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    return [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
+}
+
+function Get-DesktopSettings {
+    $user = Get-EnvValue 'DESKTOP_USER'
+    if (-not $user) { $user = 'desktop' }
+    $password = Get-EnvValue 'DESKTOP_PASSWORD'
+    $port = Get-EnvValue 'DESKTOP_PORT'
+    if (-not $port) { $port = '3000' }
+    if ($port -notmatch '^[1-9][0-9]{0,4}$' -or [int]$port -gt 65535) { Fail 'DESKTOP_PORT 必须在 1 到 65535 之间' }
+    $bind = Get-EnvValue 'DESKTOP_BIND'
+    if (-not $bind) { $bind = '127.0.0.1' }
+    if ($bind -notin '127.0.0.1', '0.0.0.0') { Fail 'DESKTOP_BIND 只能设为 127.0.0.1 或 0.0.0.0' }
+    $httpsPort = Get-EnvValue 'DESKTOP_HTTPS_PORT'
+    if ($httpsPort -and ($httpsPort -notmatch '^[1-9][0-9]{0,4}$' -or [int]$httpsPort -gt 65535 -or $httpsPort -eq $port)) {
+        Fail 'DESKTOP_HTTPS_PORT 必须是 1 到 65535 之间与 DESKTOP_PORT 不同的端口，留空可关闭 HTTPS 端口映射'
+    }
+    if ($user -cnotmatch '^[A-Za-z0-9._-]+$') { Fail 'DESKTOP_USER 只能使用英文字母、数字和 . _ -' }
+    if ($password -and $password -cnotmatch '^[A-Za-z0-9._~-]{16,}$') {
+        Fail 'DESKTOP_PASSWORD 至少 16 位，只能使用英文字母、数字和 . _ ~ -，留空可自动生成'
+    }
+    if (-not $password) {
+        $password = New-DesktopPassword
+        Set-EnvValue 'DESKTOP_PASSWORD' $password
+        if (-not [Console]::IsOutputRedirected) {
+            Write-Host "首次生成的桌面密码为 $password（仅显示一次，请勿分享截图）。" -ForegroundColor Yellow
+        }
+    }
+    Write-Host "桌面用户名为 $user，密码保存在 $EnvFile 的 DESKTOP_PASSWORD 中，请勿分享该文件。"
+    $image = Get-EnvValue 'DESKTOP_IMAGE'
+    if (-not $image) { $image = 'goldcage-desktop:2' }
+    # Compose 优先使用进程环境变量。让本次启动和本地检查都使用同一份 .env。
+    $env:DESKTOP_USER = $null
+    $env:DESKTOP_PASSWORD = $null
+    $env:DESKTOP_PORT = $null
+    $env:DESKTOP_BIND = $null
+    $env:DESKTOP_HTTPS_PORT = $null
+    $env:DESKTOP_ALLOWED_ORIGINS = $null
+    $env:DESKTOP_IMAGE = $null
+    return @{
+        User = $user; Password = $password; Image = $image; Mihomo = Test-MihomoEnabled
+        Bind = $bind; Port = $port; HttpsPort = $httpsPort; Url = "http://127.0.0.1:$port"
+    }
+}
+
+# 只操作当前项目目录里的容器。即使另一个目录用了相同的 Compose 项目名，也不能替换它。
+function Get-GoldCageServices([switch]$Legacy) {
+    $names = @('net', 'desktop')
+    if ($Legacy) {
+        $ids = @(docker ps -aq --filter label=com.docker.compose.project=claudebox)
+    } else {
+        if (Test-MihomoEnabled) { $names += 'mihomo' }
+        $ids = @(docker compose ps --all --quiet @names)
+    }
+    if ($LASTEXITCODE -ne 0) { Fail '无法查询 GoldCage 容器，请检查 Docker 和 Compose 配置' }
+    $services = @{}
+    if ($ids.Count -eq 0) { return $services }
+    $details = docker inspect @ids
+    if ($LASTEXITCODE -ne 0) { Fail '读取容器状态失败，请检查 Docker 后重试' }
+    try { $containers = $details | ConvertFrom-Json -ErrorAction Stop }
+    catch { Fail '无法解析 Docker 返回的容器状态' }
+    foreach ($item in $containers) {
+        $labels = $item.Config.Labels
+        $service = $labels.'com.docker.compose.service'
+        if ($service -notin $names -or $labels.'com.docker.compose.oneoff' -eq 'True') { continue }
+        $directory = ([string]$labels.'com.docker.compose.project.working_dir').Replace('\', '/').TrimEnd('/')
+        if ($directory -ne $Root.Replace('\', '/').TrimEnd('/')) {
+            if ($Legacy) { continue }
+            Fail "检测到其他目录的同名项目（$directory），请先在原目录停止并移除容器，保留数据卷。"
+        }
+        if ($services.ContainsKey($service)) { Fail "发现多份 $service 容器，请先检查 docker compose ps -a" }
+        $services[$service] = $item
+    }
+    return $services
+}
+
+function Test-DesktopBindings($Net, $Settings) {
+    $expected = @{ '3000/tcp' = $Settings.Port; '3001/tcp' = $Settings.HttpsPort }
+    foreach ($target in $expected.Keys) {
+        $bindings = $Net.NetworkSettings.Ports.$target
+        if (-not $expected[$target]) {
+            if ($bindings) { return $false } # 关闭 HTTPS 时不能保留旧映射
+            continue
+        }
+        if (-not $bindings -or @($bindings).Count -ne 1 -or
+            $bindings[0].HostIp -ne $Settings.Bind -or $bindings[0].HostPort -ne $expected[$target]) { return $false }
+    }
+    return $true
+}
+
+function Test-LocalPort([int]$Port) {
+    $client = New-Object Net.Sockets.TcpClient
+    try { return ($client.ConnectAsync('127.0.0.1', $Port).Wait(1000) -and $client.Connected) }
+    catch { return $false }
+    finally { $client.Dispose() }
+}
+
+function Assert-DesktopPortsAvailable($Services, $Legacy, $Settings) {
+    # Get-GoldCageServices 已核对项目目录。切换监听地址或交换端口时，旧容器仍会占用这些端口。
+    $owned = foreach ($net in $Services.net, $Legacy.net) {
+        if ($net.State.Status -ne 'running') { continue }
+        foreach ($target in '3000/tcp', '3001/tcp') {
+            foreach ($binding in $net.NetworkSettings.Ports.$target) {
+                if ($binding.HostIp -in '127.0.0.1', '0.0.0.0') { $binding.HostPort }
+            }
+        }
+    }
+    foreach ($port in $Settings.Port, $Settings.HttpsPort) {
+        if ($port -and $port -notin $owned -and (Test-LocalPort $port)) {
+            Fail "端口 $port 已被其他程序占用，请先释放端口或修改 .env 中的 DESKTOP_PORT 或 DESKTOP_HTTPS_PORT。"
+        }
+    }
+}
+
+function Get-DesktopChallenge([string]$Url) {
+    # 本机请求不携带凭据，不使用系统代理，不跟随重定向。
+    $request = [Net.HttpWebRequest]::Create($Url)
+    $request.Proxy = $null
+    $request.AllowAutoRedirect = $false
+    $request.Timeout = 2000
+    $response = $null
+    try { $response = $request.GetResponse() }
+    catch [Net.WebException] { $response = $_.Exception.Response }
+    try {
+        if (-not $response) { return 'starting' }
+        if ([int]$response.StatusCode -eq 401 -and $response.Headers['WWW-Authenticate'] -match '^\s*Basic\b') { return 'protected' }
+        if ([int]$response.StatusCode -lt 400) { return 'open' }
+        return 'starting'
+    } finally { if ($response) { $response.Dispose() } }
+}
+
+function Get-DesktopStatus($Services, $Settings) {
+    $net = $Services.net
+    $desktop = $Services.desktop
+    $required = @($net, $desktop)
+    if ($Settings.Mihomo) { $required += $Services.mihomo }
+    foreach ($item in $required) {
+        if ($item.State.Status -ne 'running' -or $item.State.Health.Status -ne 'healthy') { return 'starting' }
+    }
+    if ($desktop.Config.Image -cne $Settings.Image) { return 'image' }
+    if (-not (Test-DesktopBindings $net $Settings)) { return 'binding' }
+    if ($desktop.HostConfig.NetworkMode -notin "container:$($net.Id)", "container:$($net.Name.TrimStart('/'))") { return 'binding' }
+    if ($desktop.Config.Env -cnotcontains "CUSTOM_USER=$($Settings.User)" -or
+        $desktop.Config.Env -cnotcontains "PASSWORD=$($Settings.Password)") { return 'credentials' }
+    $challenge = Get-DesktopChallenge $Settings.Url
+    if ($challenge -ne 'protected') { return $challenge }
+    # 只在已确认归属的容器内部认证。口令经标准输入交给 curl，不出现在命令行。
+    $config = 'user = "{0}:{1}"' -f $Settings.User, $Settings.Password
+    $status = $config | docker exec -i $desktop.Id curl -q --config - --noproxy '*' -s -m 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ 2>$null
+    if ($LASTEXITCODE -eq 0 -and $status -eq '200') { return 'ready' }
+    return 'starting'
+}
+
+function Wait-Desktop($Settings, [int]$TimeoutSeconds = 300) {
+    Write-Host '等待桌面和登录验证就绪...'
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $told = $false
+    while ($watch.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+        switch (Get-DesktopStatus (Get-GoldCageServices) $Settings) {
+            'ready' { return }
+            'image' { Fail '桌面镜像与 DESKTOP_IMAGE 设置不符，请检查 Compose 覆盖文件。' }
+            'open' { Fail '桌面未要求登录，已拒绝打开。请停止容器，检查认证配置并重新构建。' }
+            'binding' { Fail '容器的网络或端口映射与配置不符，请检查 DESKTOP_BIND、DESKTOP_PORT、DESKTOP_HTTPS_PORT 和 Compose 覆盖文件。' }
+            'credentials' { Fail '容器中的登录配置与 .env 不一致，请检查 Compose 覆盖文件。' }
+        }
+        if (-not $told -and $watch.Elapsed.TotalSeconds -gt 30) {
+            Write-Host '首次安装 Claude Code 可能需要几分钟。' -ForegroundColor DarkGray
+            $told = $true
+        }
+        Start-Sleep -Seconds 2
+    }
+    $names = if ($Settings.Mihomo) { 'net desktop mihomo' } else { 'net desktop' }
+    Fail "桌面启动或认证超时。请用 docker compose ps 和 docker compose logs --tail 80 $names 查看状态。"
+}
+
+function Get-ComposeFiles([string]$Image) {
+    # 无网络的短命容器不依赖 net 服务，首次启动也能检测。test 返回 1 代表目录不存在。
+    docker run --rm --network none --entrypoint test $Image -d /sys/devices/virtual/dmi/id
+    $result = $LASTEXITCODE
+    if ($result -notin 0, 1) { Fail "无法检测 DMI 目录（Docker 退出码 $result），已取消启动。" }
+    if ($result -eq 1) { return } # 让 Compose 自行发现用户的覆盖文件
+    '-f'; 'compose.yaml'
+    foreach ($file in 'compose.override.yaml', 'compose.override.yml', 'docker-compose.override.yml', 'docker-compose.override.yaml') {
+        if (Test-Path -LiteralPath (Join-Path $Root $file) -PathType Leaf) { '-f'; $file; break }
+    }
+    '-f'; 'compose.dmi.yaml'
 }
 
 # ---------- 启动 ----------
-function Start-Box {
+function Start-Box($Settings, [bool]$Rebuild, $Legacy) {
     Setup-Dirs $false
     $d = Get-EnvValue 'DATA_DIR'
     Write-Host ""
     if ($d) { Write-Host "数据目录：$d" } else { Write-Host "数据目录：（Docker 内部存储）" }
 
-    Ensure-Docker
-    Ensure-Identity
+    $vol = Get-EnvValue 'DATA_VOLUME'
+    if (-not $d) {
+        docker volume create $vol *> $null
+        if ($LASTEXITCODE -ne 0) { Fail '创建数据卷失败，请检查 Docker 存储和 DATA_VOLUME' }
+    }
+    if ($Rebuild) {
+        Write-Host '正在更新网关和桌面镜像...' -ForegroundColor Yellow
+        docker compose pull --ignore-buildable
+        if ($LASTEXITCODE -ne 0) { Fail '网关镜像拉取失败，原有容器未更改。' }
+        docker compose build --pull
+        if ($LASTEXITCODE -ne 0) { Fail '桌面镜像构建失败，原有容器未更改。' }
+    }
     # 平时直接用本机已有的镜像启动，不检查更新（更新镜像请双击 windows\rebuild.bat）；只有第一次没有镜像时才构建
-    $img = Get-EnvValue 'DESKTOP_IMAGE'; if (-not $img) { $img = 'goldcage-desktop:latest' }
+    $img = $Settings.Image
     docker image inspect $img *> $null
     if ($LASTEXITCODE -ne 0) {
         Write-Host "第一次运行要下载并构建桌面镜像（约 6 GB），通常需要 10–30 分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
@@ -271,39 +484,22 @@ function Start-Box {
         if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
     }
 
-    # Docker 虚拟机里有 DMI 硬件信息时，启用伪造覆盖层
-    Remove-Item -LiteralPath (Join-Path $Root 'compose.override.yaml') -ErrorAction SilentlyContinue
-    docker compose run --rm --no-deps -T --entrypoint test desktop -d /sys/devices/virtual/dmi/id *> $null
-    if ($LASTEXITCODE -eq 0) { Copy-Item (Join-Path $Root 'compose.dmi.yaml') (Join-Path $Root 'compose.override.yaml') -Force }
+    $files = @(Get-ComposeFiles $img)
 
     # 项目改名前（ClaudeBox）的旧容器属于 compose 项目 claudebox：先移除，否则会抢同一个端口（数据卷保留）
-    $legacy = docker ps -aq --filter label=com.docker.compose.project=claudebox
-    if ($legacy) { docker compose -p claudebox down *> $null }
-
-    docker compose up -d
-    if ($LASTEXITCODE -ne 0) { Fail "启动失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
-
-    $port = Get-EnvValue 'DESKTOP_PORT'; if (-not $port) { $port = '3000' }
-    $url = "http://127.0.0.1:$port"
-    Write-Host "等待桌面就绪..."
-    $t0 = Get-Date; $told = $false
-    while (((Get-Date) - $t0).TotalMinutes -lt 5) {
-        try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $url | Out-Null; break } catch { Start-Sleep -Seconds 2 }
-        if (-not $told -and ((Get-Date) - $t0).TotalSeconds -gt 30) {
-            Write-Host "（新数据卷第一次启动时，要在桌面里装好 Claude Code，网络慢时需要几分钟）" -ForegroundColor DarkGray
-            $told = $true
-        }
+    if ($Legacy.Count) {
+        docker compose -p claudebox down
+        if ($LASTEXITCODE -ne 0) { Fail '无法移除本目录的旧版 ClaudeBox 容器，已取消启动。' }
     }
+
+    docker compose @files up -d
+    if ($LASTEXITCODE -ne 0) { Fail "启动失败，请检查端口 $($Settings.Port) 是否被占用，以及上面的 Docker 报错。" }
+
+    Wait-Desktop $Settings
+    $url = $Settings.Url
     Open-Desktop $url
     Write-Host "GoldCage 已启动：$url（建议用 Chrome 或 Edge 打开，剪贴板才能双向使用）" -ForegroundColor Green
     Update-DesktopShortcut $url
-    # 署名声明：GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」）；作者自用（LICENSE_KEY 哈希匹配）时不显示
-    if (-not (Test-AuthorMode)) {
-        Write-Host ""
-        Write-Host " GoldCage 金丝笼 · 免费、源码公开的 Claude 隔离桌面方案" -ForegroundColor Yellow
-        Write-Host " 作者 jidouqie · 欢迎抖音关注「吉豆茄」" -ForegroundColor Yellow
-        Write-Host " 源码：https://github.com/jidouqie/goldcage" -ForegroundColor Yellow
-    }
     Start-Sleep -Seconds 5
 }
 
@@ -320,18 +516,64 @@ function Test-Proxy([string]$ProxyHost, [int]$Port) {
     try { return ($c.ConnectAsync($h, $Port).Wait(3000) -and $c.Connected) } catch { return $false } finally { $c.Close() }
 }
 
-# 首次使用（例如刚克隆开源仓库）：从 .example 模板生成本机配置，并询问上游代理
-$Example = Join-Path $Root '.env.example'
-if (-not (Test-Path -LiteralPath $EnvFile) -and (Test-Path -LiteralPath $Example)) {
-    Copy-Item -LiteralPath $Example -Destination $EnvFile
-    # 模板按 Mac Retina 屏默认 2 倍缩放；Windows 按系统显示缩放选：200% 及以上用 2，其余用 1
-    $dpi = (Get-ItemProperty 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name AppliedDPI -ErrorAction SilentlyContinue).AppliedDPI
-    if (-not $dpi) { $dpi = 96 }
-    if ($dpi -ge 192) { Set-EnvValue 'BOX_SCALE' '2' } else { Set-EnvValue 'BOX_SCALE' '1' }
+function Invoke-ExistingBox([string]$Operation) {
+    # 旧版 .env 还没有密码。仅在查询、停止和 exec 时给 Compose 一个进程内占位值，不创建容器。
+    if (-not (Test-Path -LiteralPath $EnvFile)) { Fail '找不到 .env，请先运行 start.bat。' }
+    $native = Test-WindowsMihomoEnabled
+    if ($native -and $Operation -eq 'check') { Invoke-WindowsMihomo status }
+    if (-not (Get-EnvValue 'DESKTOP_PASSWORD')) { $env:DESKTOP_PASSWORD = New-DesktopPassword }
+    if (-not (Get-EnvValue 'BOX_HOSTNAME')) { $env:BOX_HOSTNAME = 'desktop' }
+    $services = Get-GoldCageServices
+    if ($Operation -eq 'stop') {
+        docker compose stop
+        if ($LASTEXITCODE -ne 0) { Fail '停止 GoldCage 失败，请查看上面的 Docker 报错。' }
+        if ($native) { Invoke-WindowsMihomo stop }
+        Write-Host 'GoldCage 已停止（登录状态和设置会保留）。'
+        return
+    }
+    if ($services.desktop.State.Status -ne 'running') { Fail '桌面未运行，请先运行 start.bat。' }
+    if ($Operation -eq 'update') {
+        docker compose exec -u root desktop /usr/local/bin/box-update
+        if ($LASTEXITCODE -ne 0) { Fail '应用更新失败，请查看上面的错误信息。' }
+    } else {
+        Write-Host '############ 容器内看到的信息 ############'
+        docker compose exec -u root desktop /usr/local/bin/box-check
+        if ($LASTEXITCODE -ne 0) { Fail '容器自检失败，请查看上面的错误信息。' }
+        Write-Host '############ 真机信息（仅显示在你屏幕上，用于对比） ############'
+        Get-CimInstance Win32_BIOS | Format-List SerialNumber
+        Get-CimInstance Win32_ComputerSystemProduct | Format-List Name,UUID
+        Get-NetAdapter | Format-Table Name,MacAddress -AutoSize
+    }
 }
-$SingBox = Join-Path $Root 'proxy/sing-box.json'
-$SingBoxExample = Join-Path $Root 'proxy/sing-box.json.example'
-if (-not (Test-Path -LiteralPath $SingBox) -and (Test-Path -LiteralPath $SingBoxExample)) {
+
+function Initialize-SingBoxConfig {
+    $native = Test-WindowsMihomoEnabled
+    $SingBox = Get-ComposeValue 'SINGBOX_CONFIG'
+    if (-not $SingBox) { $SingBox = 'proxy/sing-box.json' }
+    if (-not [IO.Path]::IsPathRooted($SingBox)) { $SingBox = Join-Path $Root $SingBox }
+    if (Test-Path -LiteralPath $SingBox -PathType Leaf) { return }
+    if (Test-Path -LiteralPath $SingBox) { Fail 'SINGBOX_CONFIG 必须指向配置文件，不能是目录。' }
+
+    if (Test-MihomoEnabled) {
+        # 内置网关由 Docker 网络解析。保留用户的构建代理设置，不探测宿主机端口。
+        $template = Join-Path $Root 'proxy/sing-box.mihomo.json.example'
+        try { [IO.File]::Copy($template, $SingBox, $false) }
+        catch { Fail "无法创建内置 Mihomo 配置，请检查配置模板和 SINGBOX_CONFIG 目标路径：$SingBox" }
+        return
+    }
+    $SingBoxExample = Join-Path $Root 'proxy/sing-box.json.example'
+    if (-not (Test-Path -LiteralPath $SingBoxExample -PathType Leaf)) { Fail '找不到 sing-box 配置模板。' }
+    if ($native) {
+        $json = [IO.File]::ReadAllText($SingBoxExample)
+        $portField = [regex]'("server"\s*:\s*"host\.docker\.internal"\s*,\s*"server_port"\s*:\s*)[0-9]+'
+        if (-not $portField.IsMatch($json)) { Fail 'sing-box 配置模板中缺少宿主机代理端口。' }
+        $bytes = [Text.Encoding]::UTF8.GetBytes($portField.Replace($json, '${1}17890', 1))
+        try {
+            $stream = [IO.File]::Open($SingBox, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+            try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+        } catch { Fail "无法创建 Windows 版 Mihomo 配置，请检查 SINGBOX_CONFIG 目标路径：$SingBox" }
+        return
+    }
     Write-Host ""
     Write-Host "【首次配置：上游代理】" -ForegroundColor Cyan
     Write-Host "  容器的全部流量会经 sing-box 透明网关转发到这个代理，它要同时支持 SOCKS5 和 HTTP（混合端口）。"
@@ -363,36 +605,57 @@ if (-not (Test-Path -LiteralPath $SingBox) -and (Test-Path -LiteralPath $SingBox
     if ($proxyHost -eq 'host.docker.internal') { $shown = "本机端口 $port" } else { $shown = "${proxyHost}:$port" }
     Write-Host "  已写入上游代理：$shown" -ForegroundColor Green
 }
-if (-not (Test-Path -LiteralPath $EnvFile)) { Fail "找不到 .env 配置文件，也没有 .env.example 模板，请确认项目文件完整" }
 
-# 容器常驻后台：已经在运行就直接打开窗口，没运行才走完整的启动
-if ($Action -eq 'start') {
-    $port = Get-EnvValue 'DESKTOP_PORT'; if (-not $port) { $port = '3000' }
-    $url = "http://127.0.0.1:$port"
-    $up = $false
-    try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $url | Out-Null; $up = $true } catch { }
-    if ($up) {
-        Write-Host "GoldCage 已在运行，正在打开桌面..."
-        Open-Desktop $url
-        Update-DesktopShortcut $url
-        exit 0
-    }
+# 允许测试通过点引用加载函数，避免初始化宿主机或连接 Docker。
+if ($MyInvocation.InvocationName -eq '.') { return }
+$ErrorActionPreference = 'Continue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$Root = Split-Path -Parent $PSScriptRoot
+Set-Location -LiteralPath $Root -ErrorAction Stop
+$EnvFile = Join-Path $Root '.env'
+if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { Fail '未找到 Docker，请安装 Docker Desktop。' }
+if ($Action -in 'stop', 'update', 'check') {
+    Invoke-ExistingBox $Action
+    exit 0
 }
-if ($Action -eq 'rebuild') {
-    Ensure-Docker
-    Ensure-Identity
-    Write-Host "正在更新镜像：下载最新的基础镜像并重新构建，通常需要几分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
-    docker compose pull --ignore-buildable
-    docker compose build --pull
-    if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，原来的容器没有动。请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
-    Write-Host "镜像已更新，正在用新镜像重启（登录状态在数据卷里，不会丢）..." -ForegroundColor Green
+
+# 首次使用（例如刚克隆开源仓库）：从 .example 模板生成本机配置，并询问上游代理
+$Example = Join-Path $Root '.env.example'
+if (-not (Test-Path -LiteralPath $EnvFile) -and (Test-Path -LiteralPath $Example)) {
+    Copy-Item -LiteralPath $Example -Destination $EnvFile
+    # 模板按 Mac Retina 屏默认 2 倍缩放；Windows 按系统显示缩放选：200% 及以上用 2，其余用 1
+    $dpi = (Get-ItemProperty 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name AppliedDPI -ErrorAction SilentlyContinue).AppliedDPI
+    if (-not $dpi) { $dpi = 96 }
+    if ($dpi -ge 192) { Set-EnvValue 'BOX_SCALE' '2' } else { Set-EnvValue 'BOX_SCALE' '1' }
 }
+if (-not (Test-Path -LiteralPath $EnvFile)) { Fail "找不到 .env 配置文件，也没有 .env.example 模板，请确认项目文件完整" }
+Initialize-SingBoxConfig
+
 if ($Action -eq 'config') {
     Setup-Dirs $true
     Write-Host ""
     Write-Host "提示：数据目录改了以后，之前的登录状态不会自动搬过去，需要重新登录（或者自己把旧目录里的文件拷过去）。"
     $yn = Read-Host "现在重启 GoldCage 让新目录生效？(Y/n)"
     if ($yn -match '^[nN]') { exit 0 }
-    docker compose down *> $null
 }
-Start-Box
+$settings = Get-DesktopSettings
+Ensure-Docker
+Ensure-Identity
+$services = Get-GoldCageServices
+if (Test-WindowsMihomoEnabled) { Invoke-WindowsMihomo start }
+if ($Action -eq 'start') {
+    $state = Get-DesktopStatus $services $settings
+    if ($state -eq 'ready') {
+        Write-Host "GoldCage 已在运行，正在打开桌面..."
+        Open-Desktop $settings.Url
+        Update-DesktopShortcut $settings.Url
+        exit 0
+    }
+    if ($state -in 'image', 'credentials', 'open') {
+        Write-Host '发现旧版或登录配置已变更的桌面，正在更新容器，原有用户数据保留。' -ForegroundColor Yellow
+    }
+}
+$legacy = Get-GoldCageServices -Legacy
+Assert-DesktopPortsAvailable $services $legacy $settings
+# up 会应用目录、口令等变更，无需先 down 删除正常运行的容器。
+Start-Box $settings ($Action -eq 'rebuild') $legacy

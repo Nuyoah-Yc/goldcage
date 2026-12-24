@@ -1,4 +1,7 @@
 @echo off
-rem 双击修改用户数据目录，改完会自动重启 GoldCage
+setlocal
+chcp 65001 >nul
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0goldcage.ps1" -Action config
-if errorlevel 1 pause
+set "result=%errorlevel%"
+if not "%result%"=="0" pause
+exit /b %result%

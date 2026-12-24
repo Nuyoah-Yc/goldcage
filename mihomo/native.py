@@ -1,0 +1,122 @@
+"""Run the GoldCage gateway on Windows without changing the system proxy."""
+import argparse
+import msvcrt
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+
+import manager as m
+from install_windows import EXE_SHA256, sha256
+
+ROOT = Path(__file__).resolve().parents[1]
+STOP = m.RUNTIME / "stop.request"
+
+
+def settings():
+    values = {}
+    for line in (ROOT / ".env").read_text(encoding="utf-8-sig").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key in ("MIHOMO_PANEL_PORT", "MIHOMO_DASHBOARD_PORT", "MIHOMO_SECRET"):
+            values[key] = value.strip().strip("\"'")
+    m.PANEL_PORT = int(values.get("MIHOMO_PANEL_PORT", 9091))
+    m.DASHBOARD_PORT = int(values.get("MIHOMO_DASHBOARD_PORT", 9092))
+    token = values.get("MIHOMO_SECRET", "")
+    if len(token) < 24 or not token.isascii():
+        raise SystemExit("请在 .env 设置独立的 MIHOMO_SECRET，至少 24 位 ASCII 字符。")
+    return token
+
+
+def acquire():
+    # The OS releases this project-local lock even if the manager crashes.
+    handle = (m.RUNTIME / "manager.lock").open("a+b")
+    handle.seek(0)
+    try:
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        return handle
+    except OSError:
+        handle.close()
+        return None
+
+
+def running():
+    handle = acquire()
+    if handle is None:
+        return True
+    handle.close()
+    return False
+
+
+def ready(token):
+    if not running():
+        return False
+    try:
+        with socket.create_connection(("127.0.0.1", m.PANEL_PORT), timeout=1):
+            pass
+        return (m.Core(token).api("/version", timeout=1).get("version")
+                and m.socks_ready("127.0.0.1", m.MIXED_PORT))
+    except OSError:
+        return False
+
+
+def serve(token):
+    lock = acquire()
+    if lock is None:
+        return
+    with lock:
+        STOP.unlink(missing_ok=True)
+        # Never attach to a different local core or reuse its controller.
+        for port in (m.PANEL_PORT, m.DASHBOARD_PORT, m.MIXED_PORT, 19090):
+            with socket.socket() as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                sock.bind(("127.0.0.1", port))
+        if sha256(m.ENGINE) != EXE_SHA256:
+            raise SystemExit("Mihomo 文件校验失败。")
+        for name in ("ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY"):
+            os.environ.pop(name, None)
+        m.serve(token, STOP.exists)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("start", "stop", "status", "serve"))
+    action = parser.parse_args().action
+    if action == "stop":
+        if not m.RUNTIME.is_dir() or not running():
+            return
+        STOP.touch()
+        for _ in range(100):
+            if not running():
+                STOP.unlink(missing_ok=True)
+                print("GoldCage Mihomo 已停止。")
+                return
+            time.sleep(.2)
+        raise SystemExit("Mihomo 正在处理请求，关闭尚未完成。")
+
+    if not m.ENGINE.is_file() or not (m.HOME / "dashboard" / "index.html").is_file():
+        raise SystemExit("请先运行 python -B mihomo/install_windows.py 安装项目内核和面板。")
+    token = settings()
+    if action == "serve":
+        serve(token)
+        return
+    if action == "start" and not running():
+        child = subprocess.Popen(
+            [sys.executable, "-B", "-X", "utf8", str(Path(__file__).resolve()), "serve"],
+            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        for _ in range(75):
+            if ready(token) or child.poll() is not None:
+                break
+            time.sleep(.2)
+    if not ready(token):
+        raise SystemExit("Mihomo 未就绪，请检查端口、内核文件和管理密钥。")
+    print(f"GoldCage Mihomo 独立运行中  http://127.0.0.1:{m.PANEL_PORT}/")
+    if not m.ACTIVE.exists():
+        print("尚未添加订阅，桌面网络出口已关闭。请在管理页验证并启用订阅。")
+
+
+if __name__ == "__main__":
+    main()

@@ -3,28 +3,32 @@
 <head>
 <meta charset="utf-8">
 <title>GoldCage</title>
-<meta name="claude:search" content="GoldCage 项目主页：一个在 Docker 里运行、预装 Claude 桌面版、Claude Code 和 Chrome 的隔离 Linux 桌面。页面介绍它装了什么、各层怎么隔离、可选的 hostrun 宿主机通道、快速部署步骤和已知限制。酒红底色配黄铜金，头图是关在金丝鸟笼里的橙发角色。类似开源软件的落地页。">
+<meta name="claude:search" content="GoldCage 项目主页：一个在 Docker 里运行、预装 Claude、ChatGPT（含 Codex）、Google Antigravity、Gemini CLI 和 Chrome 的隔离 Linux 桌面。页面介绍它装了什么、各层怎么隔离、可选的 hostrun 宿主机通道、快速部署步骤和已知限制。页面以雪峰日出、山间薄雾和深蓝色湖面为主题。">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="在 Docker 里运行的隔离 Linux 桌面，预装 Claude 桌面版、Claude Code 和 Chrome；全部流量经宿主机代理，代理断开即断网。源码公开，非商用许可。">
+<meta name="description" content="在 Docker 里运行的隔离 Linux 桌面，预装 Claude、ChatGPT（含 Codex）、Google Antigravity、Gemini CLI 和 Chrome；外网流量经宿主机代理，每个实例独立登录。源码公开，非商用许可。">
 <meta property="og:title" content="GoldCage">
-<meta property="og:description" content="在 Docker 里运行的隔离 Linux 桌面，预装 Claude 桌面版、Claude Code 和 Chrome；全部流量经宿主机代理，代理断开即断网。">
+<meta property="og:description" content="在 Docker 里运行的隔离 Linux 桌面，预装 Claude、ChatGPT（含 Codex）、Google Antigravity、Gemini CLI 和 Chrome；外网流量经宿主机代理，每个实例独立登录。">
 <meta property="og:image" content="https://jidouqie.github.io/goldcage/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="og:image:alt" content="GoldCage · 日出映亮雪峰和湖面">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#07182e">
 <link rel="icon" href="assets/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#24060e;--band:#33091a;--velvet:#4c0e20;--gold:#d6aa52;--gold2:#f2d592;--ord:#ff7a2a;--ink:#f7ebdf;--mute:#cdb3a6;--line:rgba(214,170,82,.28);--serif:"Noto Serif SC","Songti SC","STSong",serif;--sans:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+:root{color-scheme:dark;--bg:#07182e;--band:#0c2340;--ridge:#0a1e37;--edge:#5a9fce;--ice:#9de3ff;--sun:#ffc17a;--ink:#f5faff;--mute:#bbd0e5;--line:rgba(149,203,247,.22);--serif:"Noto Serif SC","Songti SC","STSong",serif;--sans:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:72px;scroll-behavior:smooth}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 var(--sans);overflow-x:clip}
 img{max-width:100%;display:block}
-a{color:var(--gold2)}
+a{color:var(--ice)}
 h1,h2,h3{font-family:var(--serif);font-weight:700;line-height:1.15;margin:0}
 h2{font-size:clamp(28px,4vw,42px);color:var(--ink)}
-h3{font-size:19px;color:var(--gold2)}
+h3{font-size:19px;color:var(--ice)}
 p{margin:0}
 code{font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 .band{padding-block:clamp(40px,6vw,88px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
@@ -32,43 +36,41 @@ code{font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:any
 .lead{color:var(--mute);max-width:62ch;margin-top:14px}
 
 /* nav */
-nav{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:20px;padding:10px max(5vw,16px);background:rgba(36,6,14,.86);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:20px;padding:10px max(5vw,16px);background:rgba(6,21,42,.91);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
 nav .brand{display:flex;align-items:center;gap:10px;font:700 18px var(--serif);color:var(--ink);text-decoration:none;margin-right:auto}
-nav .brand img{width:34px;height:34px;border-radius:50%}
+nav .brand img{width:34px;height:34px}
 nav .links{display:flex;gap:18px;flex-wrap:wrap}
 nav .links a{color:var(--mute);text-decoration:none;font-size:15px}
-nav .links a:hover,nav .links a:focus-visible{color:var(--gold2)}
+nav .links a:hover,nav .links a:focus-visible{color:var(--ice)}
 @media(max-width:720px){nav .links a.opt{display:none}}
 
 /* hero */
 .hero{position:relative;min-height:min(86vh,820px);display:grid;align-items:center;background:var(--bg);overflow:hidden}
 .hero picture,.hero picture img{position:absolute;inset:0;width:100%;height:100%}
-.hero picture img{object-fit:cover;object-position:72% 40%}
-.hero::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--bg) 0%,rgba(36,6,14,.88) 32%,rgba(36,6,14,.15) 62%,transparent 80%),linear-gradient(0deg,var(--bg) 0%,transparent 22%)}
-.hero .copy{position:relative;z-index:1;max-width:560px}
+.hero picture img{object-fit:cover;object-position:87% 37%}
+.hero::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(4,18,37,.86),rgba(4,18,37,.63) 45%,rgba(4,18,37,.10) 67%,transparent 76%),linear-gradient(0deg,var(--bg),transparent 20%)}
+.hero .copy{position:relative;z-index:1;max-width:min(52%,540px)}
 .hero h1{font-size:clamp(44px,7vw,84px);letter-spacing:.01em;color:var(--ink)}
-.hero .sub{font:600 clamp(20px,2.6vw,28px)/1.35 var(--serif);color:var(--gold2);margin-top:14px}
-.hero .lead{color:var(--ink);opacity:.9}
+.hero .sub{font:600 clamp(20px,2.6vw,28px)/1.35 var(--serif);color:var(--sun);margin-top:14px}
+.hero .lead{color:var(--ink);line-height:1.85}
 .cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
 .btn{display:inline-flex;align-items:center;min-height:46px;padding:0 22px;border-radius:999px;font-weight:700;text-decoration:none;font-size:16px}
-.btn.main{background:var(--ord);color:#2a0a04}
-.btn.ghost{border:1.5px solid var(--gold);color:var(--gold2)}
-.btn:focus-visible,button:focus-visible{outline:3px solid var(--gold2);outline-offset:3px}
+.btn.main{background:var(--sun);color:var(--bg)}
+.btn.ghost{border:1px solid var(--edge);color:var(--ink);background:rgba(4,18,37,.34)}
+.btn:focus-visible,button:focus-visible{outline:3px solid var(--ice);outline-offset:3px}
 .fine{font-size:13px;color:var(--mute);margin-top:18px}
-.credit{position:absolute;z-index:1;right:max(5vw,16px);bottom:14px;font-size:13px;color:var(--mute);max-width:46ch;text-align:right}
 @media(max-width:760px){
- .hero{min-height:0;display:block;padding:0}
- .hero picture{position:relative;display:block;height:58vh;max-height:600px}
- .hero picture img{object-position:50% 28%}
- .hero::after{background:linear-gradient(0deg,var(--bg) 0%,transparent 28%);height:58vh;max-height:600px}
- .hero .copy{margin-top:-28px;padding:0 16px 36px;max-width:none}
- .credit{position:static;text-align:left;padding:0 16px 24px;max-width:none}
+ .hero{--photo-height:clamp(310px,102vw,654px);min-height:0;display:block;padding:0}
+ .hero picture{position:relative;display:block;height:var(--photo-height)}
+ .hero picture img{object-position:50% 36%}
+ .hero::after{background:linear-gradient(0deg,var(--bg) 0%,transparent 28%);height:var(--photo-height)}
+ .hero .copy{margin-top:-42px;padding:0 max(5vw,16px) 36px;max-width:none}
 }
 
 /* figures */
 .figs{background:var(--band);border-block:1px solid var(--line)}
 .figs .wrap{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px}
-.fig b{display:block;font:700 clamp(34px,4.6vw,52px)/1 var(--serif);color:var(--gold2)}
+.fig b{display:block;font:700 clamp(34px,4.6vw,52px)/1 var(--serif);color:var(--ice)}
 .fig span{display:block;margin-top:10px;color:var(--mute);font-size:15px}
 @media(max-width:860px){.figs .wrap{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
@@ -78,21 +80,21 @@ nav .links a:hover,nav .links a:focus-visible{color:var(--gold2)}
 .app p{color:var(--mute);margin-top:6px}
 
 /* architecture diagram */
-.arch{background:var(--velvet)}
-.dia{margin-top:36px;border:1.5px solid var(--gold);border-radius:22px;padding:18px;background:linear-gradient(160deg,#3a0a18,#2a0710)}
-.dia .tag{font-size:13px;color:var(--gold2);font-weight:700}
+.arch{background:var(--ridge)}
+.dia{margin-top:36px;border:1.5px solid var(--edge);border-radius:22px;padding:18px;background:linear-gradient(160deg,#122f50,var(--bg))}
+.dia .tag{font-size:13px;color:var(--ice);font-weight:700}
 .dia .host{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.4fr);gap:18px;margin-top:10px}
 .dia .side{display:grid;gap:10px;align-content:start}
 .chip{border:1px dashed var(--line);border-radius:14px;padding:10px 12px;font-size:14px;color:var(--ink);background:rgba(0,0,0,.18)}
 .chip small{display:block;color:var(--mute);font-size:13px}
-.vm{border:1.5px solid rgba(214,170,82,.6);border-radius:18px;padding:14px;background:rgba(0,0,0,.2)}
+.vm{border:1.5px solid rgba(110,185,237,.54);border-radius:18px;padding:14px;background:rgba(0,0,0,.2)}
 .vm .boxes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:14px;margin-top:10px}
-.ctr{border-radius:14px;padding:14px;background:#4a1020;border:1px solid rgba(242,213,146,.35)}
-.ctr.desk{background:repeating-linear-gradient(90deg,rgba(214,170,82,.16) 0 2px,transparent 2px 26px),#4a1020}
+.ctr{border-radius:14px;padding:14px;background:#102c4e;border:1px solid rgba(149,203,247,.3)}
+.ctr.desk{background:linear-gradient(145deg,#164061,#0c2b4e)}
 .ctr h3{font-size:17px}
 .ctr ul{margin:8px 0 0;padding-left:18px;color:var(--ink);font-size:14px}
 .flow{margin-top:16px;display:grid;gap:8px;font-size:14px;color:var(--mute)}
-.flow div::before{content:"→ ";color:var(--ord);font-weight:700}
+.flow div::before{content:"→ ";color:var(--sun);font-weight:700}
 @media(max-width:820px){.dia .host,.vm .boxes{grid-template-columns:minmax(0,1fr)}}
 .layers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:28px 40px;margin-top:44px}
 .layers ul{margin:10px 0 0;padding-left:18px;color:var(--mute)}
@@ -100,20 +102,21 @@ nav .links a:hover,nav .links a:focus-visible{color:var(--gold2)}
 
 /* hostrun band */
 .key{position:relative;overflow:hidden;background:var(--bg)}
-.key .bg{position:absolute;inset:0;background:url(assets/banner.jpg) right center/cover no-repeat;opacity:.55}
-.key::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--bg) 20%,rgba(36,6,14,.75) 55%,rgba(36,6,14,.3))}
+.key .bg{position:absolute;inset:0;background:url(assets/banner.jpg) 65% center/cover no-repeat}
+.key::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(5,19,39,.97) 0%,rgba(5,19,39,.86) 42%,rgba(5,19,39,.1) 88%)}
 .key .wrap{position:relative;z-index:1}
-.key .copy{max-width:640px}
-.warn{margin-top:18px;padding:14px 16px;border-left:3px solid var(--ord);background:rgba(255,122,42,.1);border-radius:0 12px 12px 0}
+.key .copy{max-width:min(58%,640px)}
+@media(max-width:900px){.key .copy{max-width:none}.key::after{background:rgba(5,19,39,.82)}}
+.warn{margin-top:18px;padding:14px 16px;border-left:3px solid var(--sun);background:rgba(255,193,122,.1);border-radius:0 12px 12px 0}
 
 /* quick start */
 .steps{list-style:none;padding:0;margin:36px 0 0;display:grid;gap:26px;counter-reset:s}
 .steps li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);gap:16px}
-.steps li::before{content:counter(s);width:44px;height:44px;border-radius:50%;border:1.5px solid var(--gold);display:grid;place-items:center;font:700 19px var(--serif);color:var(--gold2)}
+.steps li::before{content:counter(s);width:44px;height:44px;border-radius:50%;border:1.5px solid var(--edge);display:grid;place-items:center;font:700 19px var(--serif);color:var(--ice)}
 .steps p{color:var(--mute);margin-top:4px}
-.code{position:relative;margin-top:10px;background:#160309;border:1px solid var(--line);border-radius:12px}
-.code pre{margin:0;padding:14px 16px;padding-right:82px;overflow-x:auto;color:#f3dcc6}
-.code button{position:absolute;top:8px;right:8px;min-height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--gold);background:transparent;color:var(--gold2);font:500 14px var(--sans);cursor:pointer}
+.code{position:relative;margin-top:10px;background:#041225;border:1px solid var(--line);border-radius:12px}
+.code pre{margin:0;padding:14px 16px;padding-right:82px;overflow-x:auto;color:#d4f1ff}
+.code button{position:absolute;top:8px;right:8px;min-height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--edge);background:transparent;color:var(--ice);font:500 14px var(--sans);cursor:pointer}
 .mac{margin-top:30px;padding:16px 18px;border:1px solid var(--line);border-radius:14px;color:var(--mute)}
 .mac b{color:var(--ink)}
 
@@ -146,21 +149,20 @@ footer h3{font-size:16px;margin-bottom:6px}
 <header class="hero band" id="top">
  <picture>
   <source media="(max-width:760px)" srcset="assets/portrait.jpg">
-  <img src="assets/hero.jpg" alt="关在金色鸟笼里的橙发少女，双手握着笼条，背景是酒红色的幕布" width="2000" height="1125">
+  <img src="assets/hero.jpg" fetchpriority="high" alt="晨光照亮雪峰，薄雾从山谷飘向蓝色的湖面" width="2000" height="1125">
  </picture>
  <div class="wrap" style="width:100%">
   <div class="copy">
    <h1>GoldCage</h1>
-   <p class="sub">给 Claude 一只金丝笼</p>
-   <p class="lead">在 Docker 里运行的隔离 Linux 桌面。Claude 桌面版、Claude Code 和 Chrome 都住在笼子里：时区、语言、网络出口固定不变，全部流量经宿主机代理出去，代理一断就断网。你在浏览器里打开 <code>127.0.0.1:3000</code> 就能使用。</p>
+   <p class="sub">给 AI 编程工具一只金丝笼</p>
+   <p class="lead">在浏览器里打开 <code>127.0.0.1:3000</code>，登录 Docker 中的隔离 Linux 桌面。打开 Claude、Codex 或 Google Antigravity，也可以使用 Gemini 网页版和四款命令行工具。外网流量通过宿主机代理转发。</p>
    <div class="cta">
     <a class="btn main" href="#start">快速开始</a>
     <a class="btn ghost" href="https://github.com/jidouqie/goldcage">查看源码</a>
    </div>
-   <p class="fine">免费、源码公开。作者 jidouqie，欢迎抖音关注「吉豆茄」。主要在 macOS（Apple 芯片）上测试。</p>
+   <p class="fine">源码公开，非商业用途可免费使用。主要在 macOS（Apple 芯片）上测试。</p>
   </div>
  </div>
- <p class="credit">形象：Claude 大小姐 · 金丝笼（AI 生成），基于 ZipZipPipe「Claude娘」二创</p>
 </header>
 
 <section class="figs band" aria-label="关键数字">
@@ -168,14 +170,14 @@ footer h3{font-size:16px;margin-bottom:6px}
   <div class="fig"><b>1</b><span>个出口：只走宿主机代理，没有直连兜底</span></div>
   <div class="fig"><b>14</b><span>项能力：容器里 root 的全部权限，没有 NET_ADMIN、SYS_ADMIN</span></div>
   <div class="fig"><b>0</b><span>个输入法进程，Chrome 锁定英文界面</span></div>
-  <div class="fig"><b>5.7 GB</b><span>桌面镜像，CPU 和内存按需占用</span></div>
+  <div class="fig"><b>4</b><span>款命令行工具，覆盖 Claude、Codex、Antigravity 和 Gemini</span></div>
  </div>
 </section>
 
 <section class="band" id="inside">
  <div class="wrap">
   <h2>笼子里有什么</h2>
-  <p class="lead">镜像里预装 Claude 全家桶，开箱就能登录使用。登录状态和资料存在独立的数据卷里，重建容器也不会丢。</p>
+  <p class="lead">桌面应用、Codex CLI、Antigravity CLI 和 Gemini CLI 随镜像安装。首次启动时补装 Claude Code。镜像不含登录凭据，请在隔离桌面内登录。</p>
   <div class="apps" id="apps"></div>
  </div>
 </section>
@@ -201,13 +203,13 @@ footer h3{font-size:16px;margin-bottom:6px}
       </div>
       <div class="ctr desk">
        <h3>desktop 容器</h3>
-       <ul><li>Selkies 网页桌面 → XFCE</li><li>Claude 桌面版 · Claude Code · Chrome</li><li>/config 数据卷，可选挂载工作目录</li></ul>
+       <ul><li>Selkies 网页桌面 → XFCE</li><li>Claude · ChatGPT（含 Codex）· Antigravity App · Chrome</li><li>Claude Code · Codex CLI · Antigravity CLI · Gemini CLI</li><li>/config 数据卷，可选挂载工作目录</li></ul>
       </div>
      </div>
     </div>
    </div>
    <div class="flow">
-    <div>桌面里的所有连接 → tun0 → sing-box → 宿主机代理 → 互联网；代理断开时直接断网</div>
+    <div>桌面外网连接 → tun0 → sing-box → 宿主机代理 → 互联网；内网例外见技术架构</div>
     <div>你在浏览器里的键盘鼠标 → Selkies → 桌面；画面以视频流推回浏览器</div>
    </div>
   </div>
@@ -220,9 +222,9 @@ footer h3{font-size:16px;margin-bottom:6px}
  <div class="wrap">
   <div class="copy">
    <h2>钥匙在你手里：hostrun</h2>
-   <p class="lead">默认不开启。开启后，Claude 可以把编译、视频转码、模型推理这类重活交给宿主机执行：容器里的目录会自动换算成宿主机路径，任务跑在宿主机的 tmux 里，中断后也能接回。</p>
-   <p class="lead">运行 <code>box-hostrun-setup --host-user &lt;你的用户名&gt;</code>，把它打印的公钥加进宿主机的 <code>~/.ssh/authorized_keys</code>，再运行一次就接通了。</p>
-   <p class="warn">开启后，容器对宿主机有完整的 shell 权限，Claude 能借此读到真实的硬件和文件。需要更强隔离时，就不要开启；或者在 <code>authorized_keys</code> 里用 <code>restrict,command="…"</code> 把这把钥匙限制成只能运行白名单脚本。</p>
+   <p class="lead">默认关闭。开启后只能调用宿主机提前审核过的任务。每把密钥都有独立任务目录，脚本固定工作目录、命令和参数。</p>
+   <p class="lead">在容器里用 <code>box-hostrun-setup</code> 生成专用密钥。在宿主机专用账号下运行 <code>bash tools/hostrun/authorize.sh</code> 安装受限授权。</p>
+   <p class="warn">旧版用户请先撤销原有 SSH 授权。禁止共享密钥和任务目录，切勿直接添加裸公钥。</p>
   </div>
  </div>
 </section>
@@ -239,7 +241,7 @@ footer h3{font-size:16px;margin-bottom:6px}
 <section class="limits band" id="limits">
  <div class="wrap">
   <h2>已知限制</h2>
-  <p class="lead">GoldCage 防的是 Claude 和它打开的网页通过常见途径读到你电脑的硬件、网络和地区特征。它不是防御恶意代码的沙箱。</p>
+  <p class="lead">GoldCage 限制桌面应用及其打开的网页通过常见途径读取你电脑的硬件、网络和地区特征。它不是防御恶意代码的沙箱。</p>
   <div class="lim" id="lim"></div>
   <p class="more"><a href="https://github.com/jidouqie/goldcage/blob/main/docs/architecture.md">完整的技术架构与安全模型 →</a></p>
  </div>
@@ -249,15 +251,15 @@ footer h3{font-size:16px;margin-bottom:6px}
  <div class="wrap">
   <div>
    <h3>许可</h3>
-   <p>GoldCage 的代码、脚本和文档采用 <a href="https://github.com/jidouqie/goldcage/blob/main/LICENSE">PolyForm Noncommercial 1.0.0</a>：可以免费用于个人、学习、研究和非营利用途，禁止商用。Copyright © 2026 jidouqie。</p>
+   <p>GoldCage 的代码、脚本和文档采用 <a href="https://github.com/jidouqie/goldcage/blob/main/LICENSE">PolyForm Noncommercial 1.0.0</a>：可以免费用于个人、学习、研究和非营利用途，禁止商用。</p>
   </div>
   <div>
-   <h3>形象素材</h3>
-   <p>「Claude 大小姐 · 金丝笼」由 jidouqie 用 AI 生成，形象基于 ZipZipPipe 的「Claude娘」二创。图片不包含在代码许可证里。</p>
+   <h3>项目图标与宣传图</h3>
+   <p>雪峰日出图标、桌面壁纸和宣传图采用同一主题。<a href="https://github.com/jidouqie/goldcage/blob/main/docs/assets/README.md">查看图片来源和用途</a>。</p>
   </div>
   <div>
    <h3>声明</h3>
-   <p>GoldCage 是社区项目，与 Anthropic 和 Google 无关。Claude 是 Anthropic 的商标，Chrome 是 Google 的商标。镜像里的第三方软件各自遵循其许可证和服务条款。</p>
+   <p>GoldCage 是社区项目，与 Anthropic、OpenAI 和 Google 无关。Claude 是 Anthropic 的商标，Chrome 是 Google 的商标。镜像里的第三方软件各自遵循其许可证和服务条款。</p>
   </div>
  </div>
 </footer>
@@ -267,39 +269,44 @@ footer h3{font-size:16px;margin-bottom:6px}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 const apps=[
+ ["Codex (ChatGPT)","打开官方 ChatGPT Linux 桌面预览版，登录后选择 Codex。部分功能可能受容器环境限制。"],
+ ["Codex CLI","双击桌面图标，在 /workspace/code 中打开命令行。也可以在终端进入项目目录，运行 codex。"],
+ ["Google Antigravity App","使用个人 Google 账号登录，在 Linux 桌面应用中处理编程任务。"],
+ ["Antigravity CLI","双击快捷方式，在 /workspace/code 启动。也可在项目目录运行 agy。"],
+ ["Gemini CLI","打开桌面快捷方式或在终端运行 gemini，使用 Gemini API 密钥或 Vertex AI。"],
  ["Claude 桌面版","官方 Linux 桌面端，支持 arm64 和 amd64；Code 标签页可以直接用本地模式。"],
  ["Claude Code","原生命令行版，装在数据卷里自己更新；桌面图标一键带 --chrome 启动。"],
  ["Chrome 与 Claude in Chrome","托管策略自动安装官方插件，锁定英文界面，禁止同步偏好设置。"],
- ["Claude Duet","桌面上的独立网页应用入口。"],
- ["一键升级","桌面图标 Update Claude 或终端里的 box-update，同时检查桌面版、命令行版、Chrome 和插件；后台每天自动检查一次。"],
+ ["Gemini (Web) 与 Claude Duet","双击各自的桌面图标，通过 Chrome 或 Chromium 独立窗口打开对应网页版。"],
+ ["一键升级","双击 Update Apps 或在终端运行 box-update，更新桌面应用、四款命令行工具和浏览器。"],
  ["中文输入","中文用你电脑上的输入法打；内置 keysync 模块，减少远程桌面的错字和丢字。"],
  ["一机多开","双击 new-instance 新建一套：独立的端口、数据卷和身份，可以各登录一个账号，各走各的代理端口。"]
 ];
 document.getElementById("apps").innerHTML=apps.map(([t,d])=>`<div class="app"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("");
 
 const layers=[
- ["网络",["全部流量走 sing-box TUN，再经宿主机 SOCKS5 代理出去","DNS 被劫持到经代理的 DoH，只查 IPv4","没有直连出口，代理一断就断网","Chrome 的 WebRTC 只走代理"]],
- ["环境",["固定洛杉矶时区和 en_US.UTF-8","Chrome 托管策略锁定英文","每台随机生成主机名、硬件身份和 machine-id，像真实商用电脑","桌面程序看不到容器配置的环境变量","看不到 Wi‑Fi、蓝牙和真机 DMI"]],
- ["权限",["不是特权容器，不挂 docker.sock","容器里 sudo 成 root 也只有 Docker 默认的 14 项能力","改不了路由、系统时钟，卸不掉伪造的硬件信息"]],
- ["数据",["登录状态、Chrome 资料、Claude Code 存在 external 数据卷","docker compose down -v 也删不掉","rebuild 脚本重建前自动备份，失败自动回滚"]]
+ ["网络",["外网连接走 sing-box TUN，再经宿主机 SOCKS5 代理出去","DNS 被劫持到经代理的 DoH，只查 IPv4","代理未配置直连兜底，本地网段除外","Chrome 的 WebRTC 只走代理"]],
+ ["环境",["时区由 BOX_TZ 指定，语言为 en_US.UTF-8","Chrome 托管策略锁定英文","每台随机生成主机名、硬件身份和 machine-id，像真实商用电脑","桌面程序看不到容器配置的环境变量","看不到 Wi‑Fi、蓝牙和真机 DMI"]],
+ ["权限",["网页桌面默认只绑定本机，要求登录","普通用户的 sudo 限于自检和更新","桌面无 SYS_ADMIN 或 NET_ADMIN 能力"]],
+ ["数据",["登录状态、Chrome 资料、Claude Code 默认存在 external 数据卷","默认工作目录按项目分卷","Mac 重建可备份命名数据卷，宿主机目录请单独备份"]]
 ];
 document.getElementById("layers").innerHTML=layers.map(([t,l])=>`<div><h3>${esc(t)}</h3><ul>${l.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`).join("");
 
 const steps=[
  ["复制配置模板","在项目目录里生成本机配置。这两个文件已被 .gitignore 排除，不会被提交。","cp .env.example .env\ncp proxy/sing-box.json.example proxy/sing-box.json"],
  ["填上代理端口","把 proxy/sing-box.json 里 outbounds 的 server_port，和 .env 里 PROXY_URL 的端口，都改成你本机代理的 SOCKS5 端口。",'"server": "host.docker.internal",\n"server_port": 7890'],
- ["建数据卷，构建并启动","先在 .env 里给 BOX_HOSTNAME 填一个像真实电脑的名字（双击 start.command 会自动生成）。数据卷名与 .env 的 DATA_VOLUME 一致，只需建一次。","docker volume create desktop_config\ndocker compose build\ndocker compose up -d"],
- ["打开桌面","用 Chrome 或 Edge 打开，登录 Claude 桌面版、Claude Code 和 Chrome 即可。在桌面终端里运行 box-check 做一次自检。","http://127.0.0.1:3000"]
+ ["建数据卷，构建并启动","在 .env 中填写 BOX_HOSTNAME 和 DESKTOP_PASSWORD。双击启动脚本可自动生成。数据卷名与 DATA_VOLUME 一致。","docker volume create desktop_config\ndocker compose build\ndocker compose up -d"],
+ ["打开桌面","用 .env 中的桌面用户名和密码登录，打开 Claude、Codex (ChatGPT)、Antigravity App 或 Gemini (Web)。桌面终端可运行 box-check。","http://127.0.0.1:3000"]
 ];
 document.getElementById("steps").innerHTML=steps.map(([t,d,c])=>`<li><div><h3>${esc(t)}</h3><p>${esc(d)}</p><div class="code"><pre><code>${esc(c)}</code></pre><button type="button">复制</button></div></div></li>`).join("");
 
 const lim=[
- ["hostrun 有完整权限","开启后，容器能以你的身份在宿主机上执行任意命令；setup 还会把宿主机用户名和硬件配置写进 Claude 读取的 CLAUDE.md。"],
- ["网页桌面不需要登录","端口只绑定 127.0.0.1，但本机任何程序都能连上来操控桌面。需要时可设置密码、限制来源、关闭命令通道。"],
- ["浏览器沙箱是关着的","Chrome 和 Claude 桌面版带 --no-sandbox 运行，网页漏洞可以直接在容器里执行代码。"],
+ ["hostrun 任务授权","只授权可信脚本。宿主机不会自动撤销旧版 SSH 密钥，请按 README 执行迁移。"],
+ ["保护登录配置","本机桌面使用 Basic Auth。妥善保管 .env，不要对外开放桌面端口。"],
+ ["应用沙箱","Chrome、Claude、ChatGPT 和 Antigravity App 默认保留应用沙箱，需要宿主机内核支持用户命名空间。"],
  ["中文偶尔会丢字","应用主线程卡顿时，Chrome 偶尔会吞掉远程桌面送来的汉字。keysync 消除了错字，丢字只是减少，没有根除。"],
- ["底座镜像没有固定版本","每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。"],
- ["Windows 未实测","Windows 脚本还没有在真机上验证过。"]
+ ["镜像版本","底座和网关已按摘要固定。旧版用户需重建桌面镜像才能使用新增的 Codex 和 Google 工具。"],
+ ["Windows 脚本管理默认实例","其他实例请用独立的 Compose 项目名和配置文件操作。"]
 ];
 document.getElementById("lim").innerHTML=lim.map(([t,d])=>`<div><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("");
 
