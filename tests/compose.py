@@ -22,7 +22,7 @@ class ComposeTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix="goldcage-config-")
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)
-        for name in ("compose.yaml", "compose.dmi.yaml", "desktop/Dockerfile",
+        for name in ("compose.yaml", "compose.dmi.yaml", "linux/compose.linux.yaml", "desktop/Dockerfile",
                      "proxy/resolv.conf", SECCOMP):
             target = self.directory / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -34,17 +34,32 @@ class ComposeTests(unittest.TestCase):
         self.env = {k: v for k, v in os.environ.items() if k.upper() in system}
         self.env["DOCKER_CONFIG"] = str(self.directory / "docker-config")
 
-    def config(self, project, port, user, password, dmi=False):
+    def config(self, project, port, user, password, dmi=False, linux=False):
         env = dict(self.env, BOX_HOSTNAME=project, DATA_VOLUME=f"{project}_config",
                    DESKTOP_PORT=str(port), DESKTOP_USER=user)
         if password is not None:
             env["DESKTOP_PASSWORD"] = password
         cmd = ["docker", "compose", "-p", project, "-f", "compose.yaml"]
+        if linux:
+            cmd.extend(["-f", "linux/compose.linux.yaml"])
         if dmi:
             cmd.extend(["-f", "compose.dmi.yaml"])
         # Never log the rendered model. It includes the synthetic password.
         return subprocess.run(cmd + ["config", "--format", "json"], env=env,
                               cwd=self.directory, capture_output=True, timeout=30)
+
+    def test_linux_host_gateway(self):
+        self.env.update(COMPOSE_PROFILES="mihomo", MIHOMO_SECRET=secrets.token_hex(24))
+        result = self.config("gc-linux", 3000, "desktop", secrets.token_hex(24), dmi=True, linux=True)
+        self.assertEqual(result.returncode, 0, "Linux Compose configuration failed")
+        services = json.loads(result.stdout)["services"]
+        for section in (services["net"], services["desktop"]["build"], services["mihomo"]):
+            hosts = section["extra_hosts"]
+            if isinstance(hosts, list):
+                hosts = dict(re.split("[:=]", item, maxsplit=1) for item in hosts)
+            self.assertEqual(hosts["host.docker.internal"], "host-gateway")
+        self.assertEqual(services["desktop"]["network_mode"], "service:net")
+        self.assertEqual(services["net"]["ports"][0]["host_ip"], "127.0.0.1")
 
     def test_mihomo_profile(self):
         secret = secrets.token_hex(24)

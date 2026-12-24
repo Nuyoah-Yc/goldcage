@@ -6,18 +6,19 @@
 
 <p align="center">
   <b>给 AI 编程工具一只金丝笼。</b>在 Docker 的隔离 Linux 桌面中使用 Claude、Codex、Google Antigravity 和 Gemini。<br>
-  桌面通过本机浏览器登录，外网连接由 sing-box 网关转给宿主机代理，支持多实例。
+  桌面通过浏览器登录，外网连接由 sing-box 网关转给宿主机代理或内置 Mihomo，支持多实例。
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="许可：PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-b44b14?labelColor=0a1e46"></a>
-  <img alt="宿主机：macOS / Windows" src="https://img.shields.io/badge/host-macOS%20%7C%20Windows-174b8e?labelColor=0a1e46">
+  <img alt="宿主机：Linux / macOS / Windows" src="https://img.shields.io/badge/host-Linux%20%7C%20macOS%20%7C%20Windows-174b8e?labelColor=0a1e46">
   <img alt="架构：arm64 / amd64" src="https://img.shields.io/badge/arch-arm64%20%7C%20amd64-14688a?labelColor=0a1e46">
-  <img alt="运行在 Docker Desktop" src="https://img.shields.io/badge/runs%20on-Docker%20Desktop-174b8e?labelColor=0a1e46">
+  <img alt="运行在 Docker Engine 或 Docker Desktop" src="https://img.shields.io/badge/runs%20on-Docker%20Engine%20%7C%20Desktop-174b8e?labelColor=0a1e46">
 </p>
 
 <p align="center">
   <a href="#快速部署">快速开始</a> ·
+  <a href="#linux-部署">Linux 部署</a> ·
   <a href="docs/architecture.md">技术架构</a> ·
   <a href="#一机多开多个账号">一机多开</a> ·
   <a href="docs/architecture.md#10-安全模型与已知限制">已知限制</a> ·
@@ -28,7 +29,7 @@
 <tr>
 <td width="33%" valign="top"><b>开箱即用</b><br>预装 Claude、ChatGPT（含 Codex）、Google Antigravity、Chrome 和命令行工具，首次启动时补装 Claude Code。</td>
 <td width="33%" valign="top"><b>独立网关</b><br>sing-box 通过 TUN 转发外网流量和 DNS，未配置直连兜底。内网例外见架构说明。</td>
-<td width="33%" valign="top"><b>环境统一</b><br>时区按实例配置、美区英文环境，Chrome 锁定英文；容器里看不到真机的 Wi‑Fi、蓝牙和硬件信息。</td>
+<td width="33%" valign="top"><b>环境统一</b><br>时区按实例配置，桌面和 Chrome 使用美式英文。每套实例单独保存应用配置。</td>
 </tr>
 <tr>
 <td valign="top"><b>每台身份随机</b><br>主机名、硬件身份、machine-id 首次启动时随机生成，像真实的商用电脑，之后不再变化。</td>
@@ -40,7 +41,7 @@
 > [!NOTE]
 > 桌面默认只绑定本机并要求登录。请保护 `.env`、数据卷和共享目录，只在受信任的电脑上使用。运行不受信任的程序仍有风险，详见[已知限制](docs/architecture.md#10-安全模型与已知限制)。
 >
-> **从旧版升级**请运行 `windows\rebuild.bat` 或 `mac/rebuild.command` 重建桌面镜像，让 Codex、Google Antigravity、Gemini 的新入口和登录设置生效。默认镜像名改为 `goldcage-desktop:2`。手动设置过 `DESKTOP_IMAGE` 时也要重建。使用过旧版 hostrun 的用户请先[撤销旧密钥](#hostrun)，仅更新容器无法撤销宿主机的旧授权。
+> **从旧版升级**请先备份数据，再运行 `bash linux/goldcage.sh rebuild`、`windows\rebuild.bat` 或 `mac/rebuild.command` 重建桌面镜像，让 Codex、Google Antigravity、Gemini 的新入口和登录设置生效。默认镜像名改为 `goldcage-desktop:2`。手动设置过 `DESKTOP_IMAGE` 时也要重建。使用过旧版 hostrun 的用户请先[撤销旧密钥](#hostrun)，仅更新容器无法撤销宿主机的旧授权。
 
 ## 为什么选择 GoldCage（对比传统虚拟机）
 
@@ -51,7 +52,7 @@
 | **空间与内存占用** | 动辄占用 30–60 GB 磁盘，且常驻切走大块内存 | 多个实例可共用桌面镜像，CPU 和内存按需分配，数据卷 `external: true` 防误删 |
 | **算力与硬件性能** | 计算在虚拟机中完成 | 通过 `hostrun` 调用事先授权的宿主机任务 |
 | **网络与 DNS** | 由虚拟机配置决定 | sing-box TUN 和 DoH 代理外网流量，Compose 等待网关建立 tun0 后才启动桌面 |
-| **环境纯净度** | 容易残留中文输入法、浏览器同步中文、错误时区 | 时区由 `BOX_TZ` 选择，语言为 `en_US.UTF-8`、无输入法进程、Chrome 策略锁纯英文并禁偏好同步、无真机 DMI/MAC/WiFi/蓝牙、每台独立随机的主机名、硬件身份和 `machine-id` |
+| **环境纯净度** | 容易残留中文输入法、浏览器同步中文、错误时区 | 时区由 `BOX_TZ` 选择，语言为 `en_US.UTF-8`、无输入法进程、Chrome 策略锁纯英文并禁偏好同步、检测到 DMI 时使用覆盖层、每台独立随机的主机名、硬件身份和 `machine-id` |
 | **开箱即用与维护** | 手工装桌面版、CLI、插件，升级繁琐 | 通过 `Update Apps` 统一更新桌面应用、四款命令行工具和浏览器 |
 
 ## 特性一览
@@ -100,6 +101,7 @@ goldcage/
 │  └─ input-drop.md             中文输入丢字的原因、证据与修复
 ├─ tools/
 │  └─ input-repro/              丢字复现与回归测试工具（在桌面容器里运行）
+├─ linux/                       Linux 命令行脚本和 Docker Engine 网络配置
 ├─ mac/                         macOS 双击脚本（start / stop / update / check / config / rebuild）
 └─ windows/                     Windows 双击脚本与 .wslconfig 示例
 ```
@@ -108,7 +110,65 @@ goldcage/
 
 ## 快速部署
 
-### 1. 环境要求
+### Linux 部署
+
+支持 `amd64` 和 `arm64` 的 Linux 电脑或服务器，无需安装图形桌面。原生 Linux 容器与宿主机共享内核，详见[隔离边界](docs/architecture.md#2-总体结构)。
+
+- 安装本机 [Docker Engine](https://docs.docker.com/engine/install/)（建议 28 或更新版本）、Buildx 和 [Compose 插件](https://docs.docker.com/compose/install/linux/)（建议 v2.24 或更新版本，包括 v5）。
+- 安装 Bash、curl 和 OpenSSL。建议预留至少 15 GB 磁盘空间，并按主机可用内存调整 `.env` 的 `MEM_LIMIT`。
+
+在仓库根目录用部署账号检查环境。若某条命令失败，先确认该账号能访问本机 Docker，且系统或云服务商已提供 TUN 设备。
+
+```bash
+docker info >/dev/null
+docker buildx version
+docker compose version
+test -c /dev/net/tun || echo "缺少 /dev/net/tun，请先启用 TUN"
+```
+
+**全新部署**请选择一种网络方式。已有配置请直接运行 `bash linux/goldcage.sh start`，脚本会保留已有设置并补齐缺项。
+
+#### 方式一 · 使用现有代理
+
+以下示例使用宿主机的 HTTP / SOCKS5 混合端口 7890。代理在其他机器时，将 `7890` 改为实际地址，例如 `192.168.1.9:7890`。
+
+```bash
+bash linux/goldcage.sh init --proxy 7890
+bash linux/goldcage.sh start
+```
+
+脚本通过 [Docker 的 host-gateway](https://docs.docker.com/reference/cli/dockerd/#configure-host-gateway-ip) 让容器访问宿主机。只监听 `127.0.0.1` 的代理无法从容器访问。请让代理监听 Docker 网桥地址，并用防火墙仅允许所需容器网段访问，勿向公网开放代理端口。
+
+如果 HTTP 和 SOCKS5 端口不同，请在 `init` 后、`start` 前分别核对 `.env` 的 `PROXY_URL`（HTTP）和 `proxy/sing-box.json` 的 `outbounds[0].server_port`（SOCKS5）。
+
+#### 方式二 · 使用内置 Mihomo
+
+此模式默认直接联网构建，宿主机需能下载镜像和软件包。
+
+```bash
+bash linux/goldcage.sh init --mihomo
+bash linux/goldcage.sh start
+```
+
+看到订阅管理地址后，在[订阅管理页](http://127.0.0.1:9091/) 使用 `admin` 和 `.env` 中的 `MIHOMO_SECRET` 登录，添加 HTTPS 订阅并验证。订阅生效前默认使用宿主机 SOCKS5 端口 `7897`（`HOST_PROXY_PORT`）。没有可用宿主机代理时，请勿勾选“通过宿主机代理下载订阅并连接节点”。订阅生效后可独立连接。详见[订阅管理](#内置-mihomo-和-clash-订阅可选)。
+
+已有实例要从宿主机代理切换到内置 Mihomo 时，先保存工作并执行 `bash linux/goldcage.sh stop`，再在 `.env` 中设定 `COMPOSE_PROFILES=mihomo` 和 `SINGBOX_CONFIG=./proxy/sing-box.mihomo.json.example`。核对构建代理 `PROXY_URL` 后运行 `bash linux/goldcage.sh start`，脚本会补齐管理密钥。直接改动 sing-box 配置文件后，也要先停止再启动，让网关重新加载文件。
+
+#### 登录 Linux 桌面
+
+脚本不会自动打开浏览器。看到桌面就绪提示后，在本机浏览器访问 [http://127.0.0.1:3000](http://127.0.0.1:3000)，默认用户名为 `desktop`，密码见 `.env` 的 `DESKTOP_PASSWORD`。首次直接运行 `start` 默认使用混合端口 7890，缩放倍率为 1。默认使用命名卷。如需共享目录，请预先创建专用目录，在 `.env` 中填写绝对路径，并确保容器用户 `1000:1000` 有读写权限。
+
+**部署在远程服务器时**，保持服务器上的桌面端口只绑定回环地址。在自己的电脑上执行下面的命令，把 `user@host` 换成服务器的 SSH 用户和地址。保持隧道窗口打开，再访问上述本机地址。
+
+```bash
+ssh -N -L 127.0.0.1:3000:127.0.0.1:3000 user@host
+```
+
+使用内置 Mihomo 时，可在 `user@host` 前加 `-L 127.0.0.1:9091:127.0.0.1:9091 -L 127.0.0.1:9092:127.0.0.1:9092`。如果修改了桌面端口，隧道两端和本地浏览器都用同一端口，避免网页来源校验失败。部署完成后可直接查看[日常操作入口](#日常操作入口)。
+
+### macOS 与 Windows 部署
+
+#### 1. 环境要求
 
 - **macOS**（Apple Silicon / Intel）或 **Windows 10/11 64 位**（WSL 2）。主要在 macOS（Apple 芯片）上测试；Windows 脚本已在 Windows 11 + Docker Desktop 4.55（WSL 2）上实测。
 - 建议宿主机内存 **16 GB+**，Docker Desktop 默认推荐分配 **10 核 CPU / 8 GB 内存**（容器 `MEM_LIMIT=6g` 留出 2 GB 余量防 OOM；按需动态占用），磁盘剩余 **15 GB+**
@@ -117,7 +177,7 @@ goldcage/
 
 > **拉取镜像提示**：如果宿主机网络无法直连 `lscr.io` / `ghcr.io`，请在 **Docker Desktop → Settings → Resources → Proxies** 中填写本机代理地址后重启 Docker Desktop。
 
-### 2. 配置代理（必做）
+#### 2. 配置代理（必做）
 
 复制模板文件并填入你宿主机代理的端口。这个端口需要**同时支持 SOCKS5 和 HTTP**（即"混合端口"，Clash / Mihomo、Karing、v2rayN 等软件的默认端口就是）：运行时容器的外网流量经 SOCKS5 走代理，构建镜像时的下载经 HTTP 走代理。建议在代理软件中使用全局模式，避免国内域名被分流直连。如果你的软件把两种协议分在两个端口，下面第 1 步填 SOCKS5 端口，第 2 步填 HTTP 端口。原因和其他代理情况见 [docs/architecture.md](docs/architecture.md) 的"代理协议"一节。
 
@@ -155,7 +215,7 @@ cp proxy/sing-box.json.example proxy/sing-box.json
 >
 > **桌面图标**：第一次启动成功后，脚本会在桌面放一个「GoldCage 金丝笼」图标（Mac 上是一个小程序，Windows 上是浏览器快捷方式）。双击它直接用 Chrome（Windows 上没有 Chrome 时用 Edge）的独立窗口打开 `http://127.0.0.1:3000`，不经过脚本。容器常驻后台，所以请把 Docker Desktop 设成开机自启（Settings → General → Start Docker Desktop when you sign in）。端口或项目位置变了，下次启动会自动更新图标。删除图标后，脚本不会重新创建。
 
-### 3. 构建并启动
+#### 3. 构建并启动
 
 双击启动脚本会补齐 `BOX_HOSTNAME` 和本机桌面密码。默认用户名为 `desktop`，自动生成的 48 位随机口令保存在对应实例的 `.env` 中，首次生成时在交互终端显示。它与 Claude、ChatGPT 和 Google 的账号密码分开使用，勿分享配置文件、终端截图或完整的 `docker compose config` 输出。
 
@@ -210,7 +270,7 @@ services:
 - **Docker 模式**在没有订阅时使用宿主机 SOCKS5 代理。新增订阅默认独立连接。也可以勾选“通过宿主机代理下载订阅并连接节点”，此时需保持宿主机代理运行。更改连接方式需重新提交链接并通过验证。
 - 新订阅先由临时内核下载并测速。至少一个节点通过后才切换至 `AUTO`。验证失败保留原配置。Mihomo 每 12 小时通过 HTTPS 刷新订阅，只导入节点。订阅地址和节点缓存存放在 Windows 的 `.runtime/mihomo/data/` 或 Docker 的 `mihomo-data` 工作卷中，请勿共享或提交。
 - [MetaCubeXD](http://127.0.0.1:9092/ui/) 可查看连接、流量和代理组。后端为 `http://127.0.0.1:9092`，密钥同 `MIHOMO_SECRET`。保持规则模式，选择 `GoldCage` 代理组。两个管理端口只监听本机。请在宿主机浏览器打开。
-- 构建桌面时的联网方式由 `PROXY_URL` 指定。Docker Desktop 自身的镜像拉取代理是独立设置。
+- 构建桌面时的联网方式由 `PROXY_URL` 指定。Docker Engine 或 Docker Desktop 拉取镜像时使用独立的代理设置。
 
 <details>
 <summary>安装 Windows 独立模式</summary>
@@ -239,15 +299,18 @@ docker run --rm --network none --cap-drop ALL --entrypoint python -i goldcage-mi
 
 ## 日常操作入口
 
-| 操作 | 桌面内操作 | Mac 脚本 | Windows 脚本 | 命令行 |
-|---|---|---|---|---|
-| 启动桌面（已经在运行就直接打开窗口；有多套时会让你选一套或全部） | — | 双击 `mac/start.command`，之后也可以双击桌面图标 | 双击 `windows\start.bat`，之后也可以双击桌面图标 | `docker compose up -d` |
-| 停止桌面（同上） | — | 双击 `mac/stop.command` | 双击 `windows\stop.bat` | `docker compose stop` |
-| **新建一套（多开）** | — | 双击 `mac/new-instance.command` | — | 见下文"一机多开" |
-| **一键升级应用** | 双击桌面 **`Update Apps`** | 双击 `mac/update.command` | 双击 `windows\update.bat` | `docker compose exec -u root desktop box-update` |
-| 隐私与网络出口自检 | 终端运行 `box-check` | 双击 `mac/check.command` | 双击 `windows\check.bat` | `docker compose exec -u root desktop box-check` |
-| 修改共享 / 数据目录 | — | 双击 `mac/config.command` | 双击 `windows\config.bat` | 编辑 `.env` |
-| 重建本地镜像，应用代码和依赖变更 | — | `mac/rebuild.command` 备份命名数据卷并在失败时尝试回滚镜像，`--check` 只检查。宿主机目录须另行备份 | `windows\rebuild.bat`，请先自行备份 | `docker compose build --pull` 后 `docker compose up -d` |
+Linux 列为 `bash linux/goldcage.sh` 的子命令，例如 `bash linux/goldcage.sh status`。运行 `bash linux/goldcage.sh help` 可查看全部命令。Linux 脚本会自动加载网桥与 DMI 配置，请优先使用脚本。
+
+| 操作 | 桌面内操作 | Linux | Mac 脚本 | Windows 脚本 | 手动 Compose |
+|---|---|---|---|---|---|
+| 启动桌面 | — | `start` | 双击 `mac/start.command`，之后也可以双击桌面图标 | 双击 `windows\start.bat`，之后也可以双击桌面图标 | `docker compose up -d` |
+| 查看状态 | — | `status` | — | — | `docker compose ps` |
+| 停止桌面 | — | `stop` | 双击 `mac/stop.command` | 双击 `windows\stop.bat` | `docker compose stop` |
+| **新建一套（多开）** | — | 手动配置 | 双击 `mac/new-instance.command` | — | 见下文"一机多开" |
+| **一键升级应用** | 双击桌面 **`Update Apps`** | `update` | 双击 `mac/update.command` | 双击 `windows\update.bat` | `docker compose exec -u root desktop box-update` |
+| 隐私与网络出口自检 | 终端运行 `box-check` | `check` | 双击 `mac/check.command` | 双击 `windows\check.bat` | `docker compose exec -u root desktop box-check` |
+| 修改共享 / 数据目录 | — | 编辑 `.env` 后运行 `start` | 双击 `mac/config.command` | 双击 `windows\config.bat` | 编辑 `.env` |
+| 重建本地镜像，应用代码和依赖变更 | — | `rebuild`，先自行备份 | `mac/rebuild.command` 备份命名数据卷并在失败时尝试回滚镜像，`--check` 只检查。宿主机目录须另行备份 | `windows\rebuild.bat`，请先自行备份 | `docker compose build --pull` 后 `docker compose up -d` |
 
 Mac 脚本也可以在终端里带实例名运行，例如 `mac/start.command work`、`mac/rebuild.command --check work`。命令行方式操作某一套时，加上项目名和它的 env 文件：`docker compose -p goldcage-work --env-file instances/work/.env <命令>`。
 
@@ -273,7 +336,7 @@ docker volume rm desktop-work_config
 rm -r instances/work
 ```
 
-Windows 脚本暂时只管理默认实例，多开请用上面的命令行方式。各账号均需遵守对应服务的使用条款。
+Linux 和 Windows 脚本只管理默认实例。手动多开请使用独立的 Compose 项目名和配置文件。Linux 下还需使用 `-f compose.yaml -f linux/compose.linux.yaml`，并按需追加自定义覆盖文件和 `-f compose.dmi.yaml`。各账号均需遵守对应服务的使用条款。
 
 ---
 
@@ -303,7 +366,7 @@ Windows 脚本暂时只管理默认实例，多开请用上面的命令行方式
 ## 安全与注意事项
 
 - **持久化运行与关键数据防误删**：
-  - `net` 与 `desktop` 均已配置 `restart: unless-stopped`，配合 Docker Desktop 开机自启，电脑重启后容器会自动拉起。
+  - `net` 与 `desktop` 均已配置 `restart: unless-stopped`，配合 Docker Engine 或 Docker Desktop 开机自启，电脑重启后可自动恢复之前运行的容器。
   - 数据卷（名字见 `.env` 的 `DATA_VOLUME`，含所有登录态、Chrome 资料、Claude Code、SSH 密钥、身份文件）已在 `compose.yaml` 设为 `external: true`，即使误执行 `docker compose down -v` **也不会删除该卷**。旧版本安装没有设置 `DATA_VOLUME` 时，沿用原来的 `claudebox-home`。
   - 如需备份数据卷到本机压缩包（把 `desktop_config` 换成你的卷名），或者直接用 `mac/rebuild.command`，它会先自动备份：
     ```bash
@@ -340,11 +403,12 @@ Windows 脚本暂时只管理默认实例，多开请用上面的命令行方式
 
 ## 开发检查
 
-在仓库根目录运行以下命令。配置测试只执行 `docker compose config`。Windows 与 Mac 脚本测试会模拟 Docker 和网络响应，不会启动真实桌面。
+在仓库根目录运行以下命令。配置测试只执行 `docker compose config`。Linux、Windows 与 Mac 脚本测试会模拟 Docker 和网络响应，不会启动真实桌面。
 
 | 检查范围 | 命令 |
 |---|---|
 | Compose 配置和实例隔离 | `python tests/compose.py -v` |
+| Linux 部署脚本 | `bash linux/test-goldcage.sh` |
 | Windows 启动、登录和退出码 | `powershell -NoProfile -ExecutionPolicy Bypass -File windows/test-goldcage.ps1` |
 | Mac 启动、登录和重建检查 | `bash mac/test-goldcage.sh` |
 | 桌面初始化、更新错误和临时目录保护 | `bash tests/desktop-scripts.sh` |

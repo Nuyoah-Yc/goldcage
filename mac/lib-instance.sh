@@ -44,10 +44,11 @@ verify_project() {
   done <<< "$roots"
 }
 
-# 只给本次命令选择附加文件，不改写项目目录里的用户配置。
+# Linux 入口也复用此函数。平台默认值排在用户覆盖文件之前。
 dc() (
   local files=(-f compose.yaml) override
   case "$1" in stop|down|up|start|exec) verify_project || return 1 ;; esac
+  if [ "${USE_LINUX_ENGINE:-0}" = 1 ]; then files+=(-f linux/compose.linux.yaml); fi
   for override in compose.override.yaml compose.override.yml; do
     [ -f "$override" ] || continue
     # 旧版本把 DMI 文件复制到这里。忽略文件头注释，避免重复加载。
@@ -168,14 +169,19 @@ volume_name() {
   else echo desktop_config; fi
 }
 
-# 确保当前实例有自己的主机名和数据卷名（只在缺失或还是旧默认值时生成，之后保持不变）
-ensure_identity() {
+# 初始化主机名不依赖 Docker，Linux 的 init 也可单独调用。
+ensure_hostname() {
   local h
   h="$(get_env BOX_HOSTNAME)"
   if is_old_default_hostname "$h"; then
     h="$(gen_hostname)"; set_env BOX_HOSTNAME "$h"
     echo "  已为实例 $INSTANCE 生成主机名：$h"
   fi
+}
+
+ensure_identity() {
+  ensure_hostname
+  # 确认旧卷是否存在需要 Docker，只在实际部署时补齐。
   if [ -z "$(get_env DATA_VOLUME)" ]; then set_env DATA_VOLUME "$(volume_name)"; fi
 }
 

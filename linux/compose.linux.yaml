@@ -1,0 +1,10 @@
+# 原生 Docker Engine 的构建网络和 Mihomo 服务也需要解析宿主机地址。
+# sing-box 的运行时映射已在 compose.yaml 的 net 服务中声明。
+services:
+  desktop:
+    build:
+      extra_hosts:
+        - "host.docker.internal=host-gateway"
+  mihomo:
+    extra_hosts:
+      - "host.docker.internal=host-gateway"

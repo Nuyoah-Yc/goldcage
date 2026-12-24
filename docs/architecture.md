@@ -1,6 +1,6 @@
 # GoldCage 技术架构
 
-这份文档说明 GoldCage 由哪些部分组成、每一层怎么隔离、数据和流量怎么走，以及目前已知的限制。部署步骤见 [README](../README.md)。
+这份文档说明 GoldCage 由哪些部分组成、每一层怎么隔离、数据和流量怎么走，以及目前已知的限制。部署步骤见 [Linux 部署](../README.md#linux-部署)或 [macOS 与 Windows 部署](../README.md#macos-与-windows-部署)。
 
 ## 1. 设计目标
 
@@ -12,11 +12,11 @@
 ## 2. 总体结构
 
 ```
-宿主机（macOS / Windows）
+宿主机（Linux / macOS / Windows）
  ├─ 浏览器 ──► http://127.0.0.1:3000（Selkies 网页客户端，需登录）
  ├─ 代理软件：SOCKS5 端口（例如 7890）
- ├─ 远程登录 sshd（仅开启 hostrun 时使用）
- └─ Docker Desktop 的 Linux 虚拟机
+ ├─ 远程登录 sshd（可选，用于 SSH 隧道或 hostrun）
+ └─ 原生 Linux 上的 Docker Engine，或 Docker Desktop 的 Linux 虚拟机
      ├─ net 容器（ghcr.io/sagernet/sing-box）
      │    持有 NET_ADMIN 和 /dev/net/tun；整个网络命名空间归它
      │    对外只发布 127.0.0.1:3000
@@ -27,6 +27,8 @@
           /config                          ← 数据卷（DATA_VOLUME，每套一个）
           /skills、/workspace/{Desktop,Downloads,code} ← 宿主机目录（可选，可读写）
 ```
+
+原生 Linux 上运行的 **Docker Engine 与宿主机共享内核**。容器可能读到内核版本、CPU 型号和部分系统信息。DMI 覆盖只作用于指定目录。限制容器权限，并只共享应用需要的专用目录。参见 [Docker 容器与虚拟机的区别](https://docs.docker.com/get-started/docker-concepts/the-basics/what-is-a-container/)。
 
 ### 组成部分
 
@@ -60,6 +62,12 @@ Mihomo 通过 HTTPS 获取订阅，下载路径独立于待加载的节点组。
 - **WebRTC**：Chrome、Claude、ChatGPT 和 Antigravity App 的启动参数里带 `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`。
 - **直连例外**：`127.0.0.0/8`、`172.16.0.0/12`（Docker 内部网络）、`192.168.65.0/24`（Docker Desktop 的宿主机地址段）不进 TUN。访问宿主机代理和 SSH 要靠这条路，代价是宿主机上对这些地址监听的服务，容器都能访问。
 
+### Linux 访问宿主机代理
+
+`net` 在主配置中把 `host.docker.internal` 指向 `host-gateway`。[Linux 覆盖文件](../linux/compose.linux.yaml)还为 `desktop.build` 和 `mihomo` 增加这一映射。[Docker 默认使用网桥地址](https://docs.docker.com/reference/cli/dockerd/#configure-host-gateway-ip)访问宿主机。若代理只监听宿主机的 `127.0.0.1`，这些连接会失败。让代理监听 Docker 网桥地址，并限制允许访问的容器网段。
+
+`init --proxy` 同时设置构建代理和运行时的 SOCKS5 出站。若两种端口不同，请在启动前分别核对 `PROXY_URL` 和 `outbounds[0].server_port`。`init --mihomo` 使用内置网关模板，新建配置的 `PROXY_URL` 为空，构建时直接联网。镜像拉取遵循 Docker 守护进程的代理配置。管理端口默认只绑定本机，远程服务器可以使用 [SSH 本地端口转发](https://man.openbsd.org/ssh.1#L)。
+
 ### 代理协议：运行时 SOCKS5，构建时 HTTP
 
 | 阶段 | 协议 | 谁在用 | 配置 |
@@ -75,7 +83,7 @@ Mihomo 通过 HTTPS 获取订阅，下载路径独立于待加载的节点组。
   - 默认用同一个端口既当 SOCKS5、又当 HTTP，所以需要"混合端口"。Clash / Mihomo、Karing、v2rayN 等软件的默认端口就是这种。
   - 如果你的软件把两种协议分在两个端口：`sing-box.json` 填 SOCKS5 端口，`PROXY_URL` 填 HTTP 端口。
   - 不支持带账号密码的上游，需要的话手动在 `outbounds[0]` 里加 `username` / `password`。
-  - 代理在局域网另一台机器上时，把 `server` 和 `PROXY_URL` 改成那台机器的地址，那台机器的代理要允许局域网连接。首次运行 `start` 或新建实例时直接填 `IP:端口` 即可。已实测：Windows 11 用局域网里 Mac 上的 Karing。
+  - 代理在局域网另一台机器上时，把 `server` 和 `PROXY_URL` 改成那台机器的地址，那台机器的代理要允许局域网连接。Linux 全新部署可运行 `bash linux/goldcage.sh init --proxy IP:端口`。Mac 和 Windows 首次启动时可填 `IP:端口`。已实测：Windows 11 用局域网里 Mac 上的 Karing。
 - **UDP**：能不能经 SOCKS5 转出去，取决于代理软件对 SOCKS5 UDP 的支持。在维护者的环境里（macOS + Karing）实测 UDP 转不出去。影响很小：
   - Claude、Chrome、git 都走 TCP；
   - DNS 走 DoH（TCP），不受影响；
@@ -92,11 +100,11 @@ Mihomo 通过 HTTPS 获取订阅，下载路径独立于待加载的节点组。
 | machine-id | 每台安装首次启动随机生成，存为 `/config/.machine-id`，每次启动复制到 `/etc/machine-id` | `10-identity` |
 | 主机名 | 启动脚本首次运行时随机生成（常见英文名加常见后缀，例如 `maya-desktop`），写进 env 文件的 `BOX_HOSTNAME`，之后不再变。容器没有改主机名的权限，所以必须在宿主机上、容器创建前定下来 | `mac/lib-instance.sh`、`compose.yaml` |
 | 硬件身份 | 容器首次启动时，从常见商用机型（Dell OptiPlex、联想 ThinkCentre、惠普 EliteDesk / ProDesk、华硕 PN 等）里随机选一款，按该厂商真实的格式生成序列号，UUID 随机，存进 `/config/.identity`（仅 root 可读），之后每次启动沿用 | `10-identity` |
-| DMI 覆盖 | 只有 Docker 虚拟机提供 DMI 时才用到：启动脚本检测到后启用 `compose.dmi.yaml`，用 tmpfs 盖住 `/sys/devices/virtual/dmi/id`，写入上面那套硬件身份。Docker Desktop for Mac 的虚拟机没有 DMI，这一层不起作用 | `compose.dmi.yaml`、`10-identity` |
+| DMI 覆盖 | 启动脚本在容器内检测到 DMI 目录后启用 `compose.dmi.yaml`，用 tmpfs 盖住 `/sys/devices/virtual/dmi/id`，写入上面那套硬件身份。Docker Desktop for Mac 的虚拟机没有 DMI，这一层不起作用 | `compose.dmi.yaml`、`10-identity` |
 | 会话环境变量 | 桌面会话启动前，清掉容器配置、Selkies 画面参数和底座内部变量（`SELKIES_*`、`TITLE`、`LSIO_*`、`S6_*` 等），并从 PATH 去掉底座内部目录。身份信息和宿主机路径根本不再通过环境变量传进容器 | `desktop/root/defaults/startwm.sh` |
 | 卷名与占位目录 | 卷名会出现在 `/proc/self/mountinfo` 里，新安装用通用名字；未设置的共享目录挂空的命名卷（`scratch-*`），不挂宿主机路径 | `compose.yaml` |
 | 网页标题 | `UI_TITLE`（默认 `Desktop`），也是 Chrome"安装为应用"时的默认名字。它也会出现在 Selkies 进程的环境里，所以默认不用项目名；安装时可以在 Chrome 的对话框里改名 | `compose.yaml` |
-| 硬件可见性 | 容器看到的是 Docker 虚拟机：CPU 没有型号，核数和内存是虚拟机分配的；没有 Wi‑Fi、蓝牙设备 | Docker Desktop |
+| 硬件可见性 | 原生 Linux 上可见部分宿主机信息。macOS 和 Windows 使用 Docker Desktop 的 Linux 虚拟机，部分硬件信息由虚拟机提供 | 宿主机内核与 Docker 运行环境 |
 | Chrome 语言与同步 | 托管策略：`ApplicationLocaleValue=en-US`、`ForcedLanguages`、`SpellcheckLanguage`，禁止同步 `preferences` | `desktop/root/etc/opt/chrome/policies/managed/` |
 | Chrome 首选语言 | 每次启动把 `Preferences` 里的 `accept_languages` 改回 `en-US,en`，并清掉同步带进来的中文项 | `30-user-setup` |
 | 输入法 | 容器里不运行任何输入法进程（fcitx5 已安装，但默认不启动）。中文由宿主机的输入法组字，经 Selkies 送进来 | `30-user-setup`、第 7 节 |
@@ -115,7 +123,7 @@ Mihomo 通过 HTTPS 获取订阅，下载路径独立于待加载的节点组。
 - desktop 不是特权容器，没有挂载 `docker.sock`，也没有直通任何设备。
 - `abc` 的免密 sudo 限于无参数的 `box-check`、`box-update` 和 `box-update --quiet`。初始化时检查 sudoers 语法和实际授权。宿主机上具有 Docker 权限的用户仍然能管理容器。
 - `security/chromium-seccomp.json` 基于 [Moby seccomp v0.3.0](https://github.com/moby/profiles/tree/seccomp/v0.3.0/seccomp)，按 [Playwright 的容器说明](https://playwright.dev/docs/docker)增加了 `clone`、`setns`、`unshare`。这些规则适用于整个桌面容器，未授予 `SYS_ADMIN` 或 `NET_ADMIN`。上游许可证见 [LICENSE.moby-profiles](../security/LICENSE.moby-profiles)。
-- 内存上限由 `MEM_LIMIT` 控制（建议设为 Docker 虚拟机内存减 2 GB），`/dev/shm` 为 2 GB。
+- 内存上限由 `MEM_LIMIT` 控制（根据 Linux 主机或 Docker Desktop 虚拟机的可用内存设置），`/dev/shm` 为 2 GB。
 
 ## 6. 桌面与串流层（Selkies）
 
@@ -176,7 +184,7 @@ GoldCage 限制桌面应用及其打开的网页通过常见途径读取宿主�
 5. **宿主机切换网络时，容器会断网一两分钟。** 插拔网线、换 Wi‑Fi 时，一些代理软件（例如 Karing）会重启自己的代理核心；重启期间，它给容器用的 SOCKS 端口不可用。容器只能走代理（断流保护），所以这段时间完全断网，正在进行的 Claude 请求会失败，需要重发。DNS 乐观缓存能缩短恢复时间，但无法消除这段断网。如果代理软件有"网络变化时重启核心"之类的选项，关掉它最有效。
 6. **镜像更新**。Webtop 和 sing-box 固定多架构摘要。维护者需定期核对上游版本、更新摘要并重新测试。ChatGPT 的安装包固定版本和分架构 SHA256 摘要，更新时应同步修改这两项。其他 apt 包和命令行工具的版本仍可能变化。
 7. **应用升级。** 启动脚本不会自动升级镜像。双击 `Update Apps` 或运行 `update` 脚本可更新应用。ChatGPT、Claude 桌面版、Antigravity App、Codex CLI、Antigravity CLI、Gemini CLI 和浏览器的升级写入容器层，重建后会回到镜像内的版本。Claude Code 另装在数据卷内。
-8. **Windows 脚本只管理默认实例**，多开请用命令行。macOS（Apple 芯片）是主要测试平台，Windows 脚本在 Windows 11 上实测过。
+8. **Linux 和 Windows 脚本只管理默认实例**，多开请用命令行。macOS（Apple 芯片）是主要测试平台，Windows 脚本在 Windows 11 上实测过。
 9. **有些特征去不掉。** 容器毕竟是 Docker 里的远程桌面：Docker Desktop 的 `linuxkit` 内核、linuxserver 底座的用户名 `abc` 和 `HOME=/config`、Xvfb 和 Selkies 进程、软件渲染的 WebGL、装着中文字体，这些都看得出来。它们说明的是"这是 Docker 里的远程桌面"，而不能单独指向 GoldCage。另外，项目开源后，镜像里的脚本名（`box-*`、`hostrun`）谁都知道，主动翻文件系统的程序总能认出来。去特征化的目标是：遥测常收集的标识（主机名、machine-id、硬件身份、环境变量、卷名）每台随机、不带项目名，而不是让容器和真机无法区分。
 10. **旧安装的数据卷名还是 `claudebox-home`**，会出现在挂载信息里。想改名需要迁移数据：停止这套 → 新建一个通用名字的卷并把数据复制过去 → 在 env 文件里设置 `DATA_VOLUME` → 启动。`box-check` 会对此报警。
 
@@ -190,17 +198,21 @@ GoldCage 限制桌面应用及其打开的网页通过常见途径读取宿主�
 
 启动时 `box-update --ensure-cli` 仅补装或验证 Claude Code。桌面应用升级由用户触发。
 
-**宿主机脚本**（`mac/`、`windows/`）：
+**宿主机脚本**
+
+[Linux 入口](../linux/goldcage.sh)使用 `bash linux/goldcage.sh <命令>` 管理默认实例。脚本从仓库根目录读取配置，不打开图形窗口。Mac 和 Windows 使用各自目录中的脚本。
 
 | 脚本 | 作用 |
 |---|---|
+| `init`（Linux） | 首次生成网络配置、主机名和登录口令，无需启动容器。已有配置时，不带参数补齐缺项 |
+| `status`（Linux） | 查看默认实例的容器状态，包括已停止的容器 |
 | `start` | 初次生成配置和独立桌面口令，确认目标项目和镜像，必要时构建并按需加入 DMI 覆盖。网关和桌面启动后核对绑定、匿名登录挑战和容器内认证成功响应。超时返回失败 |
 | `new-instance`（仅 Mac） | 在 `instances/<名称>/` 创建独立实例，不继承桌面密码或宿主机共享路径。 |
-| `stop` | `docker compose stop`，数据保留；有多套时可以选一套或全部 |
+| `stop` | `docker compose stop`，保留数据。Mac 可选择一套或全部实例 |
 | `update` | 在容器里运行 `box-update`，升级 Claude 桌面版、ChatGPT、Antigravity App、四款命令行工具和浏览器 |
 | `check` | 在容器里运行 `box-check` |
-| `config` | 重新设置数据目录并重启 |
-| `rebuild` | Mac 会备份命名数据卷、给旧镜像打实例专用标签并在自检失败时尝试恢复镜像。`--check` 只验证配置与存储。Windows 按固定摘要拉取网关和底座并重建。宿主机目录须自行备份 |
+| `config`（Mac 和 Windows） | 重新设置数据目录并重启。Linux 直接编辑 `.env`，再运行 `start` |
+| `rebuild` | Mac 会备份命名数据卷、给旧镜像打实例专用标签并在自检失败时尝试恢复镜像。`--check` 只验证配置与存储。Windows 按固定摘要拉取网关和底座并重建。Linux 重新构建并启动。Windows 和 Linux 需先自行备份，Mac 的宿主机目录也需自行备份 |
 
 Mac 脚本都可以在终端里带实例名运行，例如 `mac/start.command work`；`rebuild` 还接受 `--check`。
 
