@@ -32,7 +32,8 @@ fi
 
 stage="$(mktemp -d "$bin/.agy.XXXXXXXX")"
 trap 'rm -f -- "$stage/release.tar.gz" "$stage/agy"; rmdir -- "$stage"' EXIT
-fetch -o "$stage/release.tar.gz" "$url"
+# 安装包有一百多 MB。网速慢时只要还在传就继续，停滞一分钟才放弃。
+fetch --max-time 1800 --speed-limit 1024 --speed-time 60 -o "$stage/release.tar.gz" "$url"
 echo "$digest  $stage/release.tar.gz" | sha512sum -c - >/dev/null
 tar -xOzf "$stage/release.tar.gz" antigravity > "$stage/agy"
 chmod 755 "$stage/agy"

@@ -5,7 +5,6 @@
 #   rebuild.command                正式执行（桌面会重启，所有窗口关闭）；有多套实例时会让你选
 #   rebuild.command --check        只检查 Compose 配置、数据目录或卷、备份空间
 #   rebuild.command [--check] work 指定实例
-#   脚本修订：fyusQGFwOLTSnqdsA3wnGHzJ
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=lib-instance.sh
 . mac/lib-instance.sh

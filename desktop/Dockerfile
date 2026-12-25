@@ -1,13 +1,13 @@
-# GoldCage 桌面镜像：Debian + XFCE 桌面（Selkies 串流，浏览器访问）
+# GoldCage 桌面镜像：Ubuntu 26.04 LTS + KDE Plasma 桌面（Selkies 串流，浏览器访问）
 # 预装：Claude、ChatGPT（含 Codex）、Antigravity、Codex / Gemini / Antigravity CLI、Chrome、
 #       中文字体、fcitx5（已安装，默认不启动）、gnome-keyring（保存 Claude 登录状态）、ssh 客户端、keysync 输入法模块
-ARG BASE_IMAGE=lscr.io/linuxserver/webtop:debian-xfce@sha256:d4b36ba29240d24191821d9a45adb44dbed7a6130df3c7a599b38c729adb07a5
+ARG BASE_IMAGE=lscr.io/linuxserver/webtop:ubuntu-kde@sha256:f7c0e2b2b44e75a63bf3779d9b72db6b5995bc8f555978c458e122778281f90d
 
 # --- 编译 keysync GTK 输入法模块（防丢字，原理见 keysync/im-keysync.c 开头注释）---
 # 用同一个底座编译，保证和运行时的 GTK 版本一致；编译工具只留在这一阶段，不进最终镜像
-# 构建缓存键：e4lpDJndLrgPtYbLi6bYfkdo
 FROM ${BASE_IMAGE} AS keysync
 RUN set -eux; \
+    rm -f /etc/apt/apt.conf.d/50appstream /etc/apt/apt.conf.d/60icons; \
     retry() { n=0; until "$@"; do n=$((n+1)); [ "$n" -ge 3 ] && return 1; sleep 2; done; }; \
     retry apt-get -o APT::Update::Error-Mode=any update; \
     retry env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -20,18 +20,21 @@ FROM ${BASE_IMAGE}
 
 LABEL org.opencontainers.image.title="GoldCage" \
       org.opencontainers.image.description="GoldCage 金丝笼 · Claude、Codex 和 Google AI 隔离桌面" \
-      org.opencontainers.image.source="https://github.com/jidouqie/goldcage" \
       org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
 
 ARG CLAUDE_APT_FINGERPRINT=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 
+# 底座默认走 Wayland。keysync 要向 X 服务器查询键码绑定，所以固定使用 X11 会话。
 ENV TZ=America/Los_Angeles \
     LANG=en_US.UTF-8 \
     LC_ALL=en_US.UTF-8 \
     LANGUAGE=en_US:en \
-    GTK_IM_MODULE=keysync
+    GTK_IM_MODULE=keysync \
+    PIXELFLUX_WAYLAND=false
 
 RUN set -eux; \
+    # 不下载软件商店的图标和介绍。桌面用户无权用商店装软件，它们只会拖慢构建和 box-update。
+    rm -f /etc/apt/apt.conf.d/50appstream /etc/apt/apt.conf.d/60icons; \
     printf 'Acquire::Retries "5";\nAcquire::http::Pipeline-Depth "0";\n' > /etc/apt/apt.conf.d/80retries; \
     retry() { n=0; until "$@"; do n=$((n+1)); [ "$n" -ge 3 ] && return 1; sleep 2; done; }; \
     retry apt-get -o APT::Update::Error-Mode=any update; \
@@ -41,7 +44,8 @@ RUN set -eux; \
         fonts-noto-cjk fonts-noto-color-emoji \
         fcitx5 fcitx5-chinese-addons fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 \
         fcitx5-frontend-qt5 fcitx5-config-qt im-config \
-        gnome-keyring libsecret-1-0 libsecret-tools dbus-x11 xfce4-terminal; \
+        gnome-keyring libsecret-1-0 libsecret-tools dbus-x11 \
+        konsole x11-utils x11-xserver-utils; \
     \
     # 镜像提供初始值。05-locale-proxy 启动时按实例的 TZ 重新设置。
     ln -snf "/usr/share/zoneinfo/$TZ" /etc/localtime; \
@@ -76,7 +80,8 @@ RUN set -eux; \
     echo "c1a0deb0c1a0deb0c1a0deb0c1a0deb0" > /etc/machine-id; \
     mkdir -p /var/lib/dbus; cp /etc/machine-id /var/lib/dbus/machine-id; \
     \
-    apt-get clean; rm -rf /var/lib/apt/lists/*
+    # 软件源索引留给后面两步复用，最后一次 apt 安装后再删。
+    apt-get clean
 
 # OpenAI 的 Linux 图形客户端名为 chatgpt。首装用官方 stable 索引中的版本和摘要，
 # 包自带签名软件源，后续 box-update 通过 APT 更新。
@@ -97,7 +102,7 @@ RUN set -eux; \
     if ! command -v npm >/dev/null; then apt-get install -y --no-install-recommends npm; fi; \
     test -x /usr/bin/chatgpt; test -s /usr/share/applications/chatgpt.desktop; \
     test -s /etc/apt/sources.list.d/chatgpt.sources; \
-    apt-get clean; rm -f /tmp/chatgpt.deb; rm -rf /var/lib/apt/lists/*
+    apt-get clean; rm -f /tmp/chatgpt.deb
 
 # Antigravity App 自带 APT 配置。首次安装用临时源，避免和包内的同名配置冲突。
 RUN set -eux; \
@@ -137,14 +142,16 @@ RUN set -eux; \
 # 桌面会话入口：底座原来的 startwm.sh 改名保留，由本仓库的 startwm.sh 先清理环境变量再调用它
 RUN test -f /defaults/startwm.sh && mv /defaults/startwm.sh /defaults/startwm.base.sh
 
-# Webtop 的 Chromium 包装器会在启用了 seccomp 时追加关闭沙箱的参数。
+# Webtop 的 Chromium 包装器会追加关闭沙箱的参数。
 # 旧的系统菜单也会调用这个路径，统一让它直接启动系统 Chromium。
 RUN set -eu; \
     if [ -f /usr/local/bin/wrapped-chromium ]; then \
         printf '%s\n' '#!/bin/sh' 'exec /usr/bin/chromium "$@"' > /usr/local/bin/wrapped-chromium; \
         chmod 755 /usr/local/bin/wrapped-chromium; \
     fi; \
-    if id -nG abc | tr ' ' '\n' | grep -qx sudo; then gpasswd -d abc sudo; fi
+    if id -nG abc | tr ' ' '\n' | grep -qx sudo; then gpasswd -d abc sudo; fi; \
+    # 底座给 sudo 组放行了所有 polkit 操作（含 pkexec）。桌面用户不应由此取得 root。
+    rm -f /etc/polkit-1/rules.d/49-lsio-sudo.rules
 
 # Docker 用镜像内目录初始化新的命名卷。不要在启动时 chown 用户选择的宿主机路径。
 RUN install -d -o 1000 -g 1000 -m 0750 /skills /workspace/Desktop /workspace/Downloads /workspace/code

@@ -1,0 +1,3 @@
+# 不索引数据卷里的浏览器资料和代码目录。
+[Basic Settings]
+Indexing-Enabled=false

@@ -13,7 +13,7 @@ if [ "$(id -u)" = 0 ]; then
 fi
 SCALE_FLAG=""; [ "$SCALE" != "1" ] && SCALE_FLAG=" --force-device-scale-factor=${SCALE}"
 EXTRA_FLAGS="--lang=en-US --force-webrtc-ip-handling-policy=disable_non_proxied_udp${SCALE_FLAG}"
-# Claude Desktop 在 XFCE 下需显式指定 gnome-libsecret，Electron safeStorage 才会持久化 OAuth token，避免每次重弹 Approve
+# KDE 下 Electron 默认改用 KWallet。显式指定 gnome-libsecret 才会沿用 GNOME 钥匙环，Electron safeStorage 才会持久化 OAuth token，避免每次重弹 Approve
 DESKTOP_FLAGS="${EXTRA_FLAGS} --password-store=gnome-libsecret"
 # Chrome/Chromium 额外加 --password-store=basic 避免刚开机时弹出 GNOME Keyring 解锁授权窗
 CHROME_FLAGS="${EXTRA_FLAGS} --password-store=basic --no-first-run --no-default-browser-check"
@@ -61,7 +61,7 @@ cat > "$APPS/claude-code.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Claude Code (Chrome)
-Exec=xfce4-terminal --working-directory=/workspace/code -e "bash -lc '/config/.local/bin/claude --chrome; exec bash'"
+Exec=konsole --workdir /workspace/code -e bash -lc "/config/.local/bin/claude --chrome; exec bash"
 Icon=utilities-terminal
 Terminal=false
 Categories=Development;
@@ -75,7 +75,7 @@ cli_launcher() {
 Type=Application
 Name=$name
 Comment=Open $name in /workspace/code
-Exec=xfce4-terminal --working-directory=/workspace/code --title="$name" -e /usr/local/bin/$command
+Exec=konsole --workdir /workspace/code -p "LocalTabTitleFormat=$name" -e /usr/local/bin/$command
 Icon=utilities-terminal
 Terminal=false
 Categories=Development;
@@ -96,7 +96,7 @@ Type=Application
 Name=$name
 Comment=Open $name in a browser window
 Exec=${BROWSER_BIN} ${CHROME_FLAGS} --app=$url
-Icon=web-browser
+Icon=internet-web-browser
 Terminal=false
 Categories=Network;Office;
 EOF
@@ -111,7 +111,7 @@ cat > "$APPS/claude-update.desktop" <<'EOF'
 Type=Application
 Name=Update Apps
 Comment=Update Claude, ChatGPT, Antigravity, command-line tools and browsers
-Exec=xfce4-terminal --title="Update Apps" -e "bash -lc '/usr/local/bin/box-update; rc=$?; echo; read -rp \"Press Enter to close...\" _; exit $rc'"
+Exec=konsole --hold -p "LocalTabTitleFormat=Update Apps" -e /usr/local/bin/box-update
 Icon=system-software-update
 Terminal=false
 Categories=System;Utility;
@@ -125,24 +125,5 @@ if ! command -v google-chrome-stable >/dev/null && command -v chromium >/dev/nul
   cp -f "$SRC"/*.json "$H/.config/chromium/NativeMessagingHosts/" 2>/dev/null || true
 fi
 
+# Plasma 只直接运行带执行权限的桌面启动器
 chmod +x "$H/Desktop"/{*[Cc]laude*,chatgpt,codex-cli,antigravity-app,antigravity-cli,gemini-cli,gemini-web,google-chrome,chromium}.desktop 2>/dev/null || true
-# 清理旧的桌面图标坐标缓存，让 XFCE 自动按整齐顺序重新排列桌面图标
-rm -f "$H/.config/xfce4/desktop"/icons.screen*.yaml "$H/.config/xfce4/desktop"/icons.screen*.rc 2>/dev/null || true
-# 若桌面会话已启动，刷新 XFCE 信任启动器和图标排序。
-if command -v gio >/dev/null 2>&1; then
-  pid="$(pgrep -n xfce4-session 2>/dev/null || true)"
-  [ -n "$pid" ] && [ -r "/proc/$pid/environ" ] || exit 0
-  while IFS= read -r -d '' entry; do
-    case "$entry" in DISPLAY=*|XAUTHORITY=*|DBUS_SESSION_BUS_ADDRESS=*) export "$entry" ;; esac
-  done < "/proc/$pid/environ"
-  [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || exit 0
-  for f in "$H"/{Desktop,.local/share/applications}/{*[Cc]laude*,chatgpt,codex-cli,antigravity-app,antigravity-cli,gemini-cli,gemini-web,google-chrome,com.google.Chrome,chromium}.desktop; do
-    [ -f "$f" ] && [ ! -L "$f" ] || continue
-    sum="$(sha256sum "$f" | awk '{print $1}')"
-    gio set -t string "$f" metadata::xfce-exe-checksum "$sum" 2>/dev/null || true
-  done
-  xfdesktop --quit >/dev/null 2>&1 || true
-  sleep 1
-  rm -f "$H/.config/xfce4/desktop"/icons.screen*.yaml "$H/.config/xfce4/desktop"/icons.screen*.rc 2>/dev/null || true
-  nohup xfdesktop >/dev/null 2>&1 </dev/null &
-fi

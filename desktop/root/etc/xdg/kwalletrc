@@ -1,0 +1,7 @@
+# 应用凭据统一存在 GNOME 钥匙环，避免两套 Secret Service 抢占。
+[Wallet]
+Enabled=false
+First Use=false
+
+[org.freedesktop.secrets]
+apiEnabled=false

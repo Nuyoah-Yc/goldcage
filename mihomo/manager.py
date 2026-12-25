@@ -32,6 +32,12 @@ GROUP = "GoldCage"
 CHECK_URL = "https://www.gstatic.com/generate_204"
 INTERVAL = 12 * 3600
 BOOTSTRAP_DNS = ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"]
+# Physical adapter for outbound connections, set by native.py. Without it a host TUN
+# proxy captures the node connections and every request is tunnelled twice.
+INTERFACE = None
+# Once bound, DNS leaves through the local network, where the servers above can be slow.
+# Mihomo queries all of them at once and uses the first answer.
+LOCAL_DNS = "https://223.5.5.5/dns-query"
 LOCK = threading.Lock()
 LOCAL = build_opener(ProxyHandler({}))
 
@@ -85,11 +91,14 @@ def config(secret, sub=None, probe=False):
     if standalone:
         # Bootstrap both the provider and node hostnames without Docker's system
         # resolver (which may return a host TUN's synthetic addresses).
+        dns = [LOCAL_DNS, *BOOTSTRAP_DNS] if INTERFACE else BOOTSTRAP_DNS
         doc["dns"] = {
             "enable": True, "ipv6": False, "enhanced-mode": "redir-host",
-            "respect-rules": False, "nameserver": BOOTSTRAP_DNS,
-            "proxy-server-nameserver": BOOTSTRAP_DNS,
+            "respect-rules": False, "nameserver": dns,
+            "proxy-server-nameserver": dns,
         }
+    if INTERFACE:
+        doc["interface-name"] = INTERFACE
     if sub:
         # Only use proxy entries. Remote rules, ports and API settings are not imported.
         via_host = sub.get("via_host", False)
@@ -302,6 +311,16 @@ class Gateway:
         if previous:
             (HOME / previous["cache"]).unlink(missing_ok=True)
 
+    def rebind(self):
+        """Apply a changed INTERFACE and keep the selected node."""
+        selected = self.core.api("/proxies/" + GROUP)["now"]
+        cfg = config(self.core.token, self.sub)
+        self.core.reload(cfg)
+        if self.sub:
+            self.core.wait_provider(HOME / self.sub["cache"], timeout=10)
+        self.core.select(selected)
+        write_json(HOME / "config.yaml", cfg)
+
     def action(self, path, data):
         if path == "/api/subscription":
             self.subscribe(subscription_url(data.get("url")), via_host=data.get("viaHost", False))
@@ -425,7 +444,7 @@ def main():
     serve(token)
 
 
-def serve(token, stop_requested=lambda: False):
+def serve(token, stop_requested=lambda: False, interface_changed=lambda: False):
     gateway = Gateway(token)
     proc = run_core(HOME, config(token, gateway.sub))
     def stop(*args):
@@ -439,9 +458,19 @@ def serve(token, stop_requested=lambda: False):
             server.auth = b"Basic " + base64.b64encode(("admin:" + token).encode())
             server.timeout = 1
             print("GoldCage 订阅管理和 Mihomo 代理已启动。", flush=True)
+            pending, retry_at = False, 0
             while proc.poll() is None:
                 if stop_requested() and not LOCK.locked():
                     return
+                pending = interface_changed() or pending
+                if pending and time.monotonic() >= retry_at and LOCK.acquire(blocking=False):
+                    try:
+                        gateway.rebind()
+                        pending = False
+                    except (OSError, Problem):
+                        retry_at = time.monotonic() + 15
+                    finally:
+                        LOCK.release()
                 server.handle_request()
             raise SystemExit("Mihomo 已退出。")
     finally:

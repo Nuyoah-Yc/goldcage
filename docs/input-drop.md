@@ -96,7 +96,7 @@ Chrome 自己对这类按键给出的 `key` 是 `\x00`，能上屏全靠 GTK 这
 
 ## 生效范围与限制
 
-- 只对 GTK 3 程序生效：Chrome、Claude 桌面版、xfce4-terminal 等。密码框不经过输入法模块。
+- 只对 GTK 3 程序生效（Chrome、Claude 桌面版等）。Konsole 等 Qt 程序自己跟踪键码变化，不需要它。密码框不经过输入法模块。
 - 测试台里用的是 Google Chrome，Claude 桌面版是 Electron，内核版本不同。现版在测试台里 0 丢字，真实桌面上的效果要靠日常使用确认。
 - 汉字在键抬起后才上屏，比原来晚几毫秒，肉眼看不出。
 - 如果应用卡得太久，期间又打了超过约 15 个新字，Selkies 已经把那个键码改绑给别的字，查到的就是新字。正常打字基本碰不到。
@@ -123,6 +123,18 @@ python3 bulk.py commit 3000 100                               # 3000 个不同�
 测试改动过的模块不用重建镜像：在宿主机上编译后，`KEYSYNC_SO=/path/im-keysync.so KEYSYNC_LOG=/path/ks.log ./lab.sh start`。
 
 升级底座镜像（webtop）或 Selkies 之后，跑一遍上面的测试。
+
+2026-12-25 底座换成 Ubuntu 26.04 LTS + KDE Plasma（X11 会话，Selkies 2.3.1）后，上面的整套测试全部通过，3000 个不同汉字丢字和错字都是 0。另外在 KDE 会话里直接打字复测。"冻结"指每 100 ms 冻结主进程 40 ms，发送方式为按词提交，间隔 100 ms：
+
+| 程序 | keysync | 冻结 | 字数 | 丢字 / 错字 |
+|---|---|---|---|---|
+| Chromium | 关 | 是 | 150 | 8 / 1 |
+| Chrome | 开 | 是 | 150 | 0 / 0 |
+| Chrome | 开 | 否 | 300 | 0 / 0 |
+| Chromium | 开 | 是 | 150 | 0 / 0 |
+| Chromium | 开 | 否 | 300 | 0 / 0 |
+| Konsole | 不适用 | 是 | 150 | 0 / 0 |
+| Konsole | 不适用 | 否 | 300 | 0 / 0 |
 
 ## 回滚
 

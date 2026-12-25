@@ -1,0 +1,4 @@
+# Konsole 按屏幕分辨率记忆窗口大小，遇到新分辨率会缩成很小一块。
+# 这里的分辨率跟着浏览器窗口变，所以固定使用配置文件里的行列数。
+[KonsoleWindow]
+RememberWindowSize=false

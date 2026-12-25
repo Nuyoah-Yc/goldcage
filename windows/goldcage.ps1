@@ -1,7 +1,6 @@
 ﻿# GoldCage Windows 控制脚本（由同目录的 .bat 调用）
 #   -Action start  ：已在运行就直接打开窗口；否则启动（第一次运行、或保存的目录在这台电脑上不存在时询问目录）
 #   -Action config ：重新设置目录，然后重启
-#   修订：qGfMmHo-LjKCFXmV22SXjxnX
 #   -Action rebuild：拉取固定摘要的基础镜像并重建桌面镜像，然后重启（由 rebuild.bat 调用）
 param([ValidateSet('start', 'config', 'rebuild', 'stop', 'update', 'check')][string]$Action = 'start')
 
@@ -298,7 +297,7 @@ function Get-DesktopSettings {
     }
     Write-Host "桌面用户名为 $user，密码保存在 $EnvFile 的 DESKTOP_PASSWORD 中，请勿分享该文件。"
     $image = Get-EnvValue 'DESKTOP_IMAGE'
-    if (-not $image) { $image = 'goldcage-desktop:2' }
+    if (-not $image) { $image = 'goldcage-desktop:3' }
     # Compose 优先使用进程环境变量。让本次启动和本地检查都使用同一份 .env。
     $env:DESKTOP_USER = $null
     $env:DESKTOP_PASSWORD = $null
@@ -479,7 +478,7 @@ function Start-Box($Settings, [bool]$Rebuild, $Legacy) {
     $img = $Settings.Image
     docker image inspect $img *> $null
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "第一次运行要下载并构建桌面镜像（约 6 GB），通常需要 10–30 分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
+        Write-Host "第一次运行要下载并构建桌面镜像（约占 13 GB 磁盘），通常需要 10–30 分钟，网速慢时更久，请不要关闭这个窗口。" -ForegroundColor Yellow
         docker compose build
         if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
     }
@@ -610,6 +609,8 @@ function Initialize-SingBoxConfig {
 if ($MyInvocation.InvocationName -eq '.') { return }
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
+# start.bat 使用 UTF-8 代码页。PowerShell 5.1 会给管道输入加 BOM，容器内的 curl 会因此无法识别登录配置。
+[Console]::InputEncoding = New-Object Text.UTF8Encoding($false)
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $Root -ErrorAction Stop
 $EnvFile = Join-Path $Root '.env'

@@ -22,7 +22,7 @@
      │    对外只发布 127.0.0.1:3000
      └─ desktop 容器（goldcage-desktop，本仓库构建）
           network_mode: service:net（共用 net 的网络，自己没有网卡，也没有网络权限）
-          Selkies → Xvfb :1 → XFCE → Claude / ChatGPT（含 Codex）/ Antigravity App / Chrome
+          Selkies → Xvfb :1 → KDE Plasma → Claude / ChatGPT（含 Codex）/ Antigravity App / Chrome
                                 → Claude Code / Codex CLI / Antigravity CLI / Gemini CLI
           /config                          ← 数据卷（DATA_VOLUME，每套一个）
           /skills、/workspace/{Desktop,Downloads,code} ← 宿主机目录（可选，可读写）
@@ -35,7 +35,7 @@
 | 部分 | 来源 | 作用 |
 |---|---|---|
 | `ghcr.io/sagernet/sing-box` | 直接拉取 | `net` 容器：TUN 透明代理网关 |
-| `lscr.io/linuxserver/webtop:debian-xfce` | 直接拉取 | 底座：Debian + XFCE + Selkies，只用来构建，不直接运行 |
+| `lscr.io/linuxserver/webtop:ubuntu-kde` | 直接拉取 | 底座：Ubuntu 26.04 LTS + KDE Plasma + Selkies，只用来构建，不直接运行 |
 | `goldcage-desktop` | `desktop/Dockerfile` 本地构建 | `desktop` 容器：在底座上加装 Claude 桌面版、ChatGPT、Antigravity App、Chrome、Codex CLI、Antigravity CLI、Gemini CLI、字体、脚本和 keysync |
 | 数据卷（`DATA_VOLUME`，新安装默认 `desktop_config`） | `docker volume create` | 挂在 `/config`：登录状态、Chrome 资料、Claude Code、SSH 密钥、身份文件（`.machine-id`、`.identity`） |
 | `proxy/sing-box.json` | 由 `.example` 复制 | 网关配置：上游代理端口、DNS、路由 |
@@ -45,7 +45,7 @@
 
 启用 [内置订阅管理](../README.md#内置-mihomo-和-clash-订阅可选) 后，桌面仍由 sing-box 接管。桌面外部域名继续经现有 DoH 出口。Mihomo 独立模式另用 IP 地址指定的 DoH 服务器解析订阅和节点域名，避免依赖尚未就绪的节点。
 
-- Windows 模式由启动脚本运行本项目的 Mihomo 和管理页，sing-box 连接 `host.docker.internal:17890`。Windows 端仅监听回环地址。未配置订阅时，`GoldCage` 组只包含 `REJECT`。订阅验证后该组只包含 `AUTO` 和订阅节点。此模式不探测 Clashmi 端口，不修改 Windows 或 Docker Desktop 的代理设置。管理密钥来自项目的 `.env`。
+- Windows 模式由启动脚本运行本项目的 Mihomo 和管理页，sing-box 连接 `host.docker.internal:17890`。Windows 端仅监听回环地址。未配置订阅时，`GoldCage` 组只包含 `REJECT`。订阅验证后该组只包含 `AUTO` 和订阅节点。连接节点、下载订阅和解析节点域名都从物理网卡发出（配置里的 `interface-name`，由 `mihomo/native.py` 自动识别），否则宿主机代理软件的 TUN 会截住这些连接，再代理一次。节点域名同时向 223.5.5.5、1.1.1.1 和 8.8.8.8 的 DoH 查询，取最先返回的结果。找不到物理网卡时不绑定。此模式不探测 Clashmi 端口，不修改 Windows 或 Docker Desktop 的代理设置。管理密钥来自项目的 `.env`。
 - Docker 模式下，SOCKS5 上游是 Compose 网络中的 `mihomo:7890`，服务名交给 Docker 内部 DNS 解析。没有订阅时使用 `HOST`，指向宿主机的 SOCKS5 代理。密钥由 Compose secret 提供，代理端口不发布到宿主机。
 
 Mihomo 通过 HTTPS 获取订阅，下载路径独立于待加载的节点组。勾选“通过宿主机代理下载订阅并连接节点”后，订阅下载和刷新使用 `proxy: HOST`，节点连接使用 `override.dialer-proxy: HOST`。已保存的连接方式同时用于验证、运行和重启。未勾选或旧配置未指定时，Mihomo 直接下载和连接节点。
@@ -56,6 +56,7 @@ Mihomo 通过 HTTPS 获取订阅，下载路径独立于待加载的节点组。
 
 - **DNS**：`/etc/resolv.conf` 以只读方式挂载为 `1.1.1.1 / 8.8.8.8`。sing-box 劫持所有 DNS 查询，改用 1.1.1.1 的 DoH，并经代理发出；只查 IPv4。只有 `host.docker.internal` 用本地解析。
 - **DNS 乐观缓存**（`dns.optimistic`，需要 sing-box 1.14 及以上）：缓存过期的记录先照常返回，同时在后台刷新，最多沿用 1 小时。宿主机代理短暂不可用时，常用域名照样能解析；代理一恢复，连接就能立刻建立，程序不会因为 DNS 失败（`EAI_AGAIN`）而放弃。
+- **TUN 地址不能和 Docker 网络重叠**。模板使用 `10.213.0.1/30`，在 Docker 默认的自动分配范围之外。旧模板用的是 `172.19.0.1/30`，同时运行多个 Compose 项目时，Docker 可能把 `172.19.0.0/16` 分给本项目，表现为网页打不开、容器无法上网。遇到时把 `proxy/sing-box.json` 里的 `address` 改成新值，再执行 `docker compose up -d --force-recreate` 重建两个容器。
 - **改了 `proxy/sing-box.json` 后**：执行 `docker kill -s HUP goldcage-net-1` 就能热加载。不要重启 `net` 容器，桌面容器共用它的网络，重启会把桌面一起断网。
 - **断流边界**。代理出站没有 `direct` 兜底。Compose 等待网关中出现 `/sys/class/net/tun0` 才启动桌面。这项检查不验证实际出口、DNS、上游连通性或网关崩溃后的路由状态。网关运行中故障或 Docker 自动重启后，需重新检查网络。
 - **改不了路由**：desktop 容器没有 `NET_ADMIN`，用 sudo 也改不了路由、关不掉 TUN。程序里也没有 `HTTP_PROXY` 之类的明文代理变量。
@@ -127,11 +128,13 @@ Mihomo 通过 HTTPS 获取订阅，下载路径独立于待加载的节点组。
 
 ## 6. 桌面与串流层（Selkies）
 
-- 底座镜像用 [Selkies](https://github.com/selkies-project) 把桌面串流到浏览器：`Xvfb :1` 上运行 XFCE，Selkies 抓取画面，用 x264 编码（4:4:4、60 帧、多线程），通过 WebSocket 推给浏览器；键盘鼠标事件反方向送回，用 XTEST 注入 X。
+- 底座镜像用 [Selkies](https://github.com/selkies-project) 把桌面串流到浏览器：`Xvfb :1` 上运行 KDE Plasma，Selkies 抓取画面，用 x264 编码（4:4:4、60 帧、多线程），通过 WebSocket 推给浏览器；键盘鼠标事件反方向送回，用 XTEST 注入 X。
 - 画面参数都在 `compose.yaml` 里，以 `SELKIES_*` 开头。`BOX_SCALE=2` 时，桌面按 2 倍 HiDPI 渲染，适合 Retina 屏。
 - **固定像素密度**：Selkies 的网页客户端默认用"浏览器窗口尺寸 × 显示器像素密度"作为远程分辨率。浏览器在 Retina 屏（密度 2）和普通屏（密度 1）之间拖动时，分辨率会在 3024×1820 和 1512×910 之间来回跳；桌面程序的缩放倍率是固定的，所以界面会忽大忽小，分辨率变大后旧窗口也不会跟着变，多出来的区域是黑的。现在的做法是：
   - 容器启动时，`40-desktop` 将 `SELKIES_WEB_ROOT` 指向 `web-fixed`。网页客户端将 `devicePixelRatio` 固定为桌面缩放倍率（`GDK_SCALE`，来自 `BOX_SCALE`）。
   - 结果是窗口无论放在哪块屏上，远程分辨率都一样，界面大小一致；普通屏上画面按 2 倍分辨率渲染再缩小显示。实测：像素密度 1 和 2 的浏览器请求的分辨率相同。
+- **固定使用 X11 会话**：底座的 KDE 默认走 Wayland，Dockerfile 用 `PIXELFLUX_WAYLAND=false` 改回 X11。keysync 要向 X 服务器查询键码绑定，Wayland 下不起作用。
+- KDE 的系统级默认设置在 `desktop/root/etc/xdg/`：关闭锁屏和切换用户（桌面用户没有登录口令，锁住后无法再进入）、KWallet、文件索引，并把默认浏览器设为 Chrome。用户自己的设置存在数据卷里。锁屏和切换用户之外的各项都可以在桌面里改回。
 - Selkies 在容器里监听 3000（HTTP）和 3001（HTTPS）。默认仅发布本机 HTTP 端口。通过 `DESKTOP_BIND=0.0.0.0` 和 [HTTPS 映射](../README.md#局域网访问) 可以对全部 IPv4 网卡提供访问。
 - 访问地址：网页客户端解码画面要用浏览器的 WebCodecs，它只在"安全上下文"里可用。所以用 HTTP 访问时，只能用 `http://127.0.0.1:3000` 或 `http://localhost:3000`；换成局域网 IP 或其他主机名，页面会提示需要 HTTPS。
 - 桌面登录使用 Webtop Basic Auth，用户名和口令来自 `DESKTOP_USER` 与 `DESKTOP_PASSWORD`。未设置 `DESKTOP_ALLOWED_ORIGINS` 时仅允许本机回环来源，显式设置为空时校验同源。命令通道关闭。桌面会话清理登录环境变量。掌握 Docker 管理权限的人仍可读取容器配置。
@@ -148,13 +151,13 @@ Mihomo 通过 HTTPS 获取订阅，下载路径独立于待加载的节点组。
 
 | 应用 | 安装方式 | 说明 |
 |---|---|---|
-| [ChatGPT（含 Codex）](https://learn.chatgpt.com/docs/linux/linux-app) | 构建时按架构下载官方 Linux 预览版 `.deb`，固定版本并校验 SHA256 | 支持 Debian 13 的 `amd64` 和 `arm64`。在 `Codex (ChatGPT)` 中登录后选择 Codex，后续通过 apt 更新。 |
+| [ChatGPT（含 Codex）](https://learn.chatgpt.com/docs/linux/linux-app) | 构建时按架构下载官方 Linux 预览版 `.deb`，固定版本并校验 SHA256 | 支持 Ubuntu 26.04 LTS 的 `amd64` 和 `arm64`。在 `Codex (ChatGPT)` 中登录后选择 Codex，后续通过 apt 更新。 |
 | [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) | 构建时用 npm 全局安装 `@openai/codex@latest` | 命令位于 `/usr/local/bin/codex`。桌面入口在 `/workspace/code` 启动，也可直接在项目目录运行 `codex`。 |
-| [Google Antigravity App](https://antigravity.google/docs/getting-started/) | 从 Google 签名 APT 源安装 `antigravity-app` | 预装桌面应用，支持 Debian 的 `amd64` 和 `arm64`，可在应用内登录个人 Google 账号。 |
+| [Google Antigravity App](https://antigravity.google/docs/getting-started/) | 从 Google 签名 APT 源安装 `antigravity-app` | 预装桌面应用，支持 Ubuntu 的 `amd64` 和 `arm64`，可在应用内登录个人 Google 账号。 |
 | Antigravity CLI | 构建时按架构下载官方发布包并按清单核对 SHA512 | 命令为 `/usr/local/bin/agy`，桌面快捷方式在 `/workspace/code` 启动。 |
 | [Gemini CLI](https://geminicli.com/docs/get-started/authentication/) | 构建时用 npm 全局安装 `@google/gemini-cli@latest` | 命令为 `/usr/local/bin/gemini`，快捷方式在 `/workspace/code` 启动。支持 Gemini API 密钥或 Vertex AI。 |
 | Gemini (Web) | Chrome 或 Chromium 使用 `--app=https://gemini.google.com/app` | 独立浏览器窗口，无需安装额外的 Gemini 客户端。 |
-| Claude 桌面版 | 官方 apt 源，构建时校验签名指纹 | 使用 `--password-store=gnome-libsecret`。若 Compose 提供独立的 `desktop_keyring` secret，XFCE 登录时用它解锁 GNOME 钥匙环，否则可能弹出首次设密提示。 |
+| Claude 桌面版 | 官方 apt 源，构建时校验签名指纹 | 使用 `--password-store=gnome-libsecret`。若 Compose 提供独立的 `desktop_keyring` secret，KDE 登录时用它解锁 GNOME 钥匙环，否则可能弹出首次设密提示。 |
 | Claude Code | 首次启动时，用官方脚本以普通用户身份装进 `/config/.local` | 装在数据卷里，可以自己更新；桌面图标"Claude Code (Chrome)"会带 `--chrome` 启动 |
 | Google Chrome | 官方 apt 源（arm64 没有官方包时退回 Chromium） | 托管策略强制安装 Claude in Chrome 插件；启动参数 `--password-store=basic` |
 | Claude Duet | Chrome `--app` 方式打开 `https://claude.ai/duet` | 只是一个启动器 |
@@ -194,7 +197,7 @@ GoldCage 限制桌面应用及其打开的网页通过常见途径读取宿主�
 1. `05-locale-proxy`：应用实例时区和语言；
 2. `10-identity`：生成或恢复 machine-id 和硬件身份（`/config/.identity`），有 DMI 时写入覆盖层；
 3. `30-user-setup`：配置 sudo，首次安装 Claude Code（只在数据卷里还没有时），生成启动器、自启动项和 HiDPI 设置，修正 Chrome 语言；
-4. Selkies 启动 `Xvfb :1` 和 XFCE。XFCE 自启动项负责解锁钥匙环、标记启动器为可信、预占几个特殊键码，以及在屏幕尺寸跟着浏览器窗口变化后让桌面按新尺寸重画（`desktop-resize-watch`）。
+4. Selkies 启动 `Xvfb :1` 和 KDE Plasma。在桌面里注销后，Selkies 会重新启动会话，`startwm.sh` 先清掉上一个会话留下的 Plasma 组件。自启动项负责解锁钥匙环、预占几个特殊键码，以及首次登录时设置壁纸（`box-wallpaper`）。
 
 启动时 `box-update --ensure-cli` 仅补装或验证 Claude Code。桌面应用升级由用户触发。
 

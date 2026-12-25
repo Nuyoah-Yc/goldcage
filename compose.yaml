@@ -6,7 +6,6 @@
 #   docker compose -p goldcage-work --env-file instances/work/.env up -d
 # 每套的端口（DESKTOP_PORT）、数据卷（DATA_VOLUME）、主机名（BOX_HOSTNAME）、代理配置（SINGBOX_CONFIG）各不相同。
 # mac/new-instance.command 会自动生成这些配置。
-# 编排版本标识：7z9yIG4cDCuBHGr8dIEWLExu
 
 name: goldcage
 
@@ -78,7 +77,7 @@ services:
         https_proxy: ${PROXY_URL:-}
         NO_PROXY: localhost,127.0.0.1,::1
         no_proxy: localhost,127.0.0.1,::1
-    image: ${DESKTOP_IMAGE:-goldcage-desktop:2}
+    image: ${DESKTOP_IMAGE:-goldcage-desktop:3}
     network_mode: "service:net"
     depends_on:
       net:
@@ -87,7 +86,8 @@ services:
       - seccomp=./security/chromium-seccomp.json
     # Web 服务可能在桌面会话之前响应。启动脚本还会核对 HTTP 登录与端口归属。
     healthcheck:
-      test: ["CMD", "pgrep", "-x", "xfce4-session"]
+      # 同时认旧版 XFCE 镜像，方便用 DESKTOP_IMAGE 回滚。
+      test: ["CMD", "pgrep", "-x", "plasmashell|xfce4-session"]
       start_period: 180s
       interval: 5s
       timeout: 3s

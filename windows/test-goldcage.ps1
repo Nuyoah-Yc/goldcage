@@ -105,7 +105,7 @@ try {
             State = @{ Status = 'running'; Health = @{ Status = 'healthy' } }
             Config = @{
                 Labels = @{ 'com.docker.compose.project.working_dir' = $Root; 'com.docker.compose.service' = $service }
-                Image = 'goldcage-desktop:2'
+                Image = 'goldcage-desktop:3'
                 Env = @('CUSTOM_USER=desktop', "PASSWORD=$($settings.Password)")
             }
             HostConfig = @{ NetworkMode = 'container:net-id' }

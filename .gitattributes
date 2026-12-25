@@ -13,5 +13,6 @@ mihomo/*.py text eol=lf
 tests/*.py text eol=lf
 desktop/root/custom-cont-init.d/* text eol=lf
 desktop/root/usr/local/bin/* text eol=lf
+desktop/root/etc/xdg/* text eol=lf
 proxy/resolv.conf text eol=lf
 security/* text eol=lf

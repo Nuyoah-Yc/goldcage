@@ -19,10 +19,10 @@ echo "$*" >> calls
 case "$*" in
   info|"compose version"|"buildx version") ;;
   "ps -a --filter label=com.docker.compose.project=goldcage "*) echo "${OWNER:-$PWD}" ;;
-  "image inspect -f {{.Id}} goldcage-desktop:2") echo image-id ;;
-  "image inspect goldcage-desktop:2") test -e built ;;
+  "image inspect -f {{.Id}} goldcage-desktop:3") echo image-id ;;
+  "image inspect goldcage-desktop:3") test -e built ;;
   "volume create desktop_config") ;;
-  "run --rm --network none --entrypoint test goldcage-desktop:2 -d /sys/devices/virtual/dmi/id") exit "${DMI:-0}" ;;
+  "run --rm --network none --entrypoint test goldcage-desktop:3 -d /sys/devices/virtual/dmi/id") exit "${DMI:-0}" ;;
   "inspect -f "*".State.Health.Status"*" desktop-id") echo healthy ;;
   "inspect -f "*".State.Health.Status"*" net-id") echo net-id ;;
   "inspect -f {{.HostConfig.NetworkMode}} desktop-id") echo container:net-id ;;

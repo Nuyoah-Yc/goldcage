@@ -5,10 +5,9 @@
 #   default    项目根目录的 .env + proxy/sing-box.json，compose 项目名 goldcage
 #   <名字>     instances/<名字>/.env + instances/<名字>/sing-box.json，compose 项目名 goldcage-<名字>
 # 每套有自己的端口、数据卷（登录状态彼此独立，可以登录不同账号）、主机名、硬件身份和上游代理配置。
-# 配置格式修订：yyzjjeYv1BO0Kta9lWOL4_sL
 
 INSTANCES_DIR="instances"
-DEFAULT_DESKTOP_IMAGE="goldcage-desktop:2"
+DEFAULT_DESKTOP_IMAGE="goldcage-desktop:3"
 # shellcheck source=lib-dirs.sh
 . mac/lib-dirs.sh   # get_env / set_env / setup_dirs，都作用于 $ENV_FILE
 
@@ -397,7 +396,7 @@ start_instance() {
   ensure_identity
   # 平时直接用本机已有的镜像启动，不检查更新（更新镜像请双击 mac/rebuild.command）；只有第一次没有镜像时才构建
   if [ -z "$image_id" ]; then
-    echo "第一次运行要下载并构建桌面镜像（约 6 GB），通常需要 10–30 分钟，请不要关闭这个窗口。"
+    echo "第一次运行要下载并构建桌面镜像（约占 13 GB 磁盘），通常需要 10–30 分钟，网速慢时更久，请不要关闭这个窗口。"
     dc build || fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
     image_id="$(docker image inspect -f '{{.Id}}' "$img")" || fail "找不到构建后的镜像 $img"
   fi

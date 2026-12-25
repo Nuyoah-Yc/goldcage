@@ -22,7 +22,7 @@
   <a href="docs/architecture.md">技术架构</a> ·
   <a href="#一机多开多个账号">一机多开</a> ·
   <a href="docs/architecture.md#10-安全模型与已知限制">已知限制</a> ·
-  <a href="https://jidouqie.github.io/goldcage/">项目主页</a>
+  <a href="docs/index.html">项目主页</a>
 </p>
 
 <table>
@@ -41,7 +41,7 @@
 > [!NOTE]
 > 桌面默认只绑定本机并要求登录。请保护 `.env`、数据卷和共享目录，只在受信任的电脑上使用。运行不受信任的程序仍有风险，详见[已知限制](docs/architecture.md#10-安全模型与已知限制)。
 >
-> **从旧版升级**请先备份数据，再运行 `bash linux/goldcage.sh rebuild`、`windows\rebuild.bat` 或 `mac/rebuild.command` 重建桌面镜像，让 Codex、Google Antigravity、Gemini 的新入口和登录设置生效。默认镜像名改为 `goldcage-desktop:2`。手动设置过 `DESKTOP_IMAGE` 时也要重建。使用过旧版 hostrun 的用户请先[撤销旧密钥](#hostrun)，仅更新容器无法撤销宿主机的旧授权。
+> **从旧版升级**请先备份数据，再运行 `bash linux/goldcage.sh rebuild`、`windows\rebuild.bat` 或 `mac/rebuild.command` 重建桌面镜像，让 Codex、Google Antigravity、Gemini 的新入口和登录设置生效。桌面底座已换成 Ubuntu 26.04 LTS + KDE Plasma，默认镜像名改为 `goldcage-desktop:3`。手动设置过 `DESKTOP_IMAGE` 时也要重建。登录状态和应用数据沿用原数据卷，XFCE 的面板和主题设置不会带到 KDE。升级后若容器无法上网，请核对 [TUN 地址](docs/architecture.md#3-网络层)是否与 Docker 网络重叠。使用过旧版 hostrun 的用户请先[撤销旧密钥](#hostrun)，仅更新容器无法撤销宿主机的旧授权。
 
 ## 为什么选择 GoldCage（对比传统虚拟机）
 
@@ -58,7 +58,7 @@
 ## 特性一览
 
 - **桌面应用与命令行工具**
-  - **[Codex (ChatGPT)](https://learn.chatgpt.com/docs/linux/linux-app)** 随官方 ChatGPT Linux 桌面预览版提供，支持 Debian 13 的 `amd64` 和 `arm64`。部分功能可能受容器环境限制。
+  - **[Codex (ChatGPT)](https://learn.chatgpt.com/docs/linux/linux-app)** 随官方 ChatGPT Linux 桌面预览版提供，支持 Ubuntu 26.04 LTS 的 `amd64` 和 `arm64`。部分功能可能受容器环境限制。
   - **[Codex CLI](https://learn.chatgpt.com/docs/codex/cli)** 独立预装，桌面快捷方式在 `/workspace/code` 中打开终端。
   - **[Google Antigravity App](https://antigravity.google/docs/getting-started/)** 和 **Antigravity CLI** 适用于个人 Google 账号。桌面图标可打开应用或在 `/workspace/code` 启动 `agy`。
   - **[Gemini CLI](https://geminicli.com/docs/get-started/authentication/)** 在终端运行 `gemini`，可使用 Gemini API 密钥或 Vertex AI。**Gemini (Web)** 用 Chrome 或 Chromium 独立窗口打开 [Gemini 网页版](https://gemini.google.com/app)。
@@ -115,7 +115,7 @@ goldcage/
 支持 `amd64` 和 `arm64` 的 Linux 电脑或服务器，无需安装图形桌面。原生 Linux 容器与宿主机共享内核，详见[隔离边界](docs/architecture.md#2-总体结构)。
 
 - 安装本机 [Docker Engine](https://docs.docker.com/engine/install/)（建议 28 或更新版本）、Buildx 和 [Compose 插件](https://docs.docker.com/compose/install/linux/)（建议 v2.24 或更新版本，包括 v5）。
-- 安装 Bash、curl 和 OpenSSL。建议预留至少 15 GB 磁盘空间，并按主机可用内存调整 `.env` 的 `MEM_LIMIT`。
+- 安装 Bash、curl 和 OpenSSL。建议预留至少 25 GB 磁盘空间，并按主机可用内存调整 `.env` 的 `MEM_LIMIT`。
 
 在仓库根目录用部署账号检查环境。若某条命令失败，先确认该账号能访问本机 Docker，且系统或云服务商已提供 TUN 设备。
 
@@ -266,7 +266,7 @@ services:
 
 已部署的实例直接打开 [订阅管理](http://127.0.0.1:9091/)。用户名为 `admin`，密码是本机 `.env` 的 `MIHOMO_SECRET`。在“订阅地址”中粘贴自己的 HTTPS Clash 订阅链接，点击“验证并启用”。请勿把链接或管理密钥发到聊天、截图或问题报告中。
 
-- **Windows 独立模式**由项目启动本地 Mihomo。无需运行 Clashmi，未添加有效订阅前桌面没有外网出口。重启电脑后运行 [windows/start.bat](windows/start.bat)，停止用 [windows/stop.bat](windows/stop.bat)。单独执行 Compose 命令不会启停 Windows 进程。
+- **Windows 独立模式**由项目启动本地 Mihomo。无需运行 Clashmi，未添加有效订阅前桌面没有外网出口。连接节点时固定使用有默认网关的物理网卡，绕开宿主机代理软件的 TUN 模式，避免套两层代理。切换网络后会自动改用新网卡。重启电脑后运行 [windows/start.bat](windows/start.bat)，停止用 [windows/stop.bat](windows/stop.bat)。单独执行 Compose 命令不会启停 Windows 进程。
 - **Docker 模式**在没有订阅时使用宿主机 SOCKS5 代理。新增订阅默认独立连接。也可以勾选“通过宿主机代理下载订阅并连接节点”，此时需保持宿主机代理运行。更改连接方式需重新提交链接并通过验证。
 - 新订阅先由临时内核下载并测速。至少一个节点通过后才切换至 `AUTO`。验证失败保留原配置。Mihomo 每 12 小时通过 HTTPS 刷新订阅，只导入节点。订阅地址和节点缓存存放在 Windows 的 `.runtime/mihomo/data/` 或 Docker 的 `mihomo-data` 工作卷中，请勿共享或提交。
 - [MetaCubeXD](http://127.0.0.1:9092/ui/) 可查看连接、流量和代理组。后端为 `http://127.0.0.1:9092`，密钥同 `MIHOMO_SECRET`。保持规则模式，选择 `GoldCage` 代理组。两个管理端口只监听本机。请在宿主机浏览器打开。
@@ -385,7 +385,7 @@ Linux 和 Windows 脚本只管理默认实例。手动多开请使用独立的 C
   - 还有一种丢字：主线程卡顿过一次之后，Chrome 可能把轮换中的某个键码一直认成 Meta 修饰键，绑在这个键码上的字每次都丢。Selkies 让一个字一直占着同一个键码，所以表现为"总是那几个字打不进去，'的'却没事"。keysync 把这类字推迟到键抬起之后再提交，避开 Chrome 丢字的那段时间。
   - 效果：测试台里，主线程反复卡顿和卡顿之后的空闲输入都是 0 丢字、0 错字。测试台用的是 Google Chrome，Claude 桌面版的实际效果要靠日常使用确认；仍遇到丢字时，重启 Claude 桌面版即可清掉被认错的键码。详见 [docs/input-drop.md](docs/input-drop.md)。
   - 桌面启动时仍会预占 `keycode 8 / 93 / 197 / 202`（`30-user-setup`）。实测预占与否对丢字没有明显影响，保留只是为了少改动。
-  - 只对 GTK 3 程序生效（Chrome、Claude 桌面版、xfce4-terminal 等）。密码框不经过输入法模块。
+  - 只对 GTK 3 程序生效（Chrome、Claude 桌面版等）。Konsole 等 Qt 程序自己跟踪键码变化，不需要它。密码框不经过输入法模块。
   - 排查经过、测试数据和回归测试方法见 [docs/input-drop.md](docs/input-drop.md)。
 - **内存分配说明**：
   - Docker Desktop 与容器 `MEM_LIMIT` 均为**按需动态分配**（启动时仅占几十 MB～1-2 GB，不会直接吃满）。建议 Docker Desktop 虚拟机内存设 **8 GB**、`.env` 里 `MEM_LIMIT=6g`（留 2 GB 余量防虚拟机 OOM）；彻底退出 Docker Desktop 后内存会 100% 归还宿主机。
@@ -413,9 +413,10 @@ Linux 和 Windows 脚本只管理默认实例。手动多开请使用独立的 C
 | Mac 启动、登录和重建检查 | `bash mac/test-goldcage.sh` |
 | 桌面初始化、更新错误和临时目录保护 | `bash tests/desktop-scripts.sh` |
 | hostrun 授权和撤销，已安装 tmux 时也检查后台任务 | 以普通用户运行 `bash tests/hostrun.sh` |
+| Windows 独立模式的网卡绑定 | 在 Windows 上运行 `python -B tests/mihomo-native.py` |
 | Dockerfile 构建检查 | `docker build --check desktop` |
 
-集成验收时使用独立测试实例。先验证未登录请求返回 HTTP 401、正确密码可以进入 XFCE。再打开 Chrome 的 `chrome://sandbox`，检查实际沙箱状态。最后验证 `box-check` 和 `box-update` 的输出及退出码。测试账号和生产数据应分开。
+集成验收时使用独立测试实例。先验证未登录请求返回 HTTP 401、正确密码可以进入 KDE 桌面。再打开 Chrome 的 `chrome://sandbox`，检查实际沙箱状态。最后验证 `box-check` 和 `box-update` 的输出及退出码。测试账号和生产数据应分开。
 
 ## 许可证
 
@@ -438,7 +439,7 @@ Linux 和 Windows 脚本只管理默认实例。手动多开请使用独立的 C
 ### 第三方软件
 
 本仓库只包含 GoldCage 自己的脚本、配置和文档，不包含任何第三方程序。构建镜像或首次启动时，会从各自的官方来源下载并安装下列软件。它们各自遵循自己的许可证或服务条款，不受本项目许可证约束，也不因本项目而获得额外授权：
-- LinuxServer.io 的 `webtop` 底座镜像，以及其中的 Selkies、XFCE、Debian 软件包；
+- LinuxServer.io 的 `webtop` 底座镜像，以及其中的 Selkies、KDE Plasma、Ubuntu 软件包；
 - `ghcr.io/sagernet/sing-box`；
 - Claude 桌面版、Claude Code（Anthropic）和 Claude in Chrome 插件；
 - ChatGPT Linux 桌面预览版（含 Codex）和 Codex CLI（OpenAI）；

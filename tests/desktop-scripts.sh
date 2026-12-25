@@ -76,7 +76,6 @@ grep -q '身份文件' "$T/output"
 
 # 测试包自带入口、历史启动器与 Duet 的沙箱标志和参数。
 mock id 'echo "${MOCK_UID:-0}"'
-mock pgrep 'exit 1'
 # Git Bash 下 NTFS 不保留 .desktop 文件的执行位，记录实际的 chmod 请求。
 if [[ "$OSTYPE" = msys* ]]; then
   mock chmod 'if [ "$1" = +x ]; then printf "%s\n" "$@" >> "$T/chmod"; fi; exec /usr/bin/chmod "$@"'
@@ -104,10 +103,10 @@ grep -Fxq 'Name=Codex (ChatGPT)' "$T/config/Desktop/chatgpt.desktop"
 grep -Eq '^Exec=chatgpt .*--force-device-scale-factor=2 .*%U$' "$T/config/Desktop/chatgpt.desktop"
 grep -Fxq 'MimeType=x-scheme-handler/codex;' "$T/config/Desktop/chatgpt.desktop"
 grep -Fxq 'Icon=chatgpt' "$T/config/Desktop/chatgpt.desktop"
-grep -q '^Exec=xfce4-terminal --working-directory=/workspace/code .* -e /usr/local/bin/codex$' "$T/config/Desktop/codex-cli.desktop"
+grep -Fxq 'Exec=konsole --workdir /workspace/code -p "LocalTabTitleFormat=Codex CLI" -e /usr/local/bin/codex' "$T/config/Desktop/codex-cli.desktop"
 grep -q '^Exec=/opt/Antigravity/antigravity-app .*--force-webrtc-ip-handling-policy=disable_non_proxied_udp .*%U$' "$T/config/Desktop/antigravity-app.desktop"
-grep -q '^Exec=xfce4-terminal --working-directory=/workspace/code .* -e /usr/local/bin/agy$' "$T/config/Desktop/antigravity-cli.desktop"
-grep -q '^Exec=xfce4-terminal --working-directory=/workspace/code .* -e /usr/local/bin/gemini$' "$T/config/Desktop/gemini-cli.desktop"
+grep -Fxq 'Exec=konsole --workdir /workspace/code -p "LocalTabTitleFormat=Antigravity CLI" -e /usr/local/bin/agy' "$T/config/Desktop/antigravity-cli.desktop"
+grep -Fxq 'Exec=konsole --workdir /workspace/code -p "LocalTabTitleFormat=Gemini CLI" -e /usr/local/bin/gemini' "$T/config/Desktop/gemini-cli.desktop"
 grep -q -- '--app=https://gemini.google.com/app$' "$T/config/Desktop/gemini-web.desktop"
 grep -Fxq 'Name=Update Apps' "$T/config/Desktop/claude-update.desktop"
 if grep -q -- '--no-sandbox' "$T/config/Desktop/"*.desktop; then exit 1; fi
@@ -135,15 +134,20 @@ grep -Fxq 'user notes' "$T/config/Desktop/关于本桌面·免费开源.txt"
 test ! -e "$T/config/.local/share/applications/about-this-desktop.desktop"
 grep -Fxq 'Exec=/usr/local/bin/box-wallpaper' "$T/config/.config/autostart/desktop-wallpaper.desktop"
 
-# 升级旧版默认壁纸，同时保留用户自选的图片。
-mock xrandr 'echo "0: +screen 1920/500x1080/300+0+0 screen"'
-mock xfconf-query '
-if [ "$#" = 4 ]; then echo "$CURRENT"; else echo "$*" >> "$T/wall-settings"; fi'
+# 首次登录设置项目壁纸，之后不再改动，--force 除外。未设置成功时下次登录重试。
+mock sleep 'exit 0'
+mock plasma-apply-wallpaperimage 'echo "$1" >> "$T/wall-settings"; [ "$MODE" != wallfail ]'
 sed "/^IMG=/s|/usr/share/backgrounds|$PWD/desktop/root/usr/share/backgrounds|" "$bin/box-wallpaper" > "$T/wallpaper"
-CURRENT=/config/Pictures/custom.jpg bash "$T/wallpaper"
-test ! -e "$T/wall-settings"
-CURRENT=/usr/local/share/notice/wallpaper.jpg bash "$T/wallpaper"
-test "$(grep -c 'last-image .*mountain-lake.png' "$T/wall-settings")" = 4
+export XDG_STATE_HOME="$T/state"
+expect_error env MODE=wallfail bash "$T/wallpaper"
+rm "$T/wall-settings"
+MODE=ok bash "$T/wallpaper"
+MODE=ok bash "$T/wallpaper"
+test "$(grep -c '/mountain-lake.png$' "$T/wall-settings")" = 1
+MODE=ok bash "$T/wallpaper" --force
+test "$(grep -c '/mountain-lake.png$' "$T/wall-settings")" = 2
+unset XDG_STATE_HOME
+rm "$T/bin/sleep"
 
 # 替代所有安装和更新命令。失败消息专门带一段敏感信息以验证不会透传。
 mock runuser '[ "$1 $2 $3" = "-u abc --" ] || exit 1; shift 3; exec "$@"'

@@ -33,7 +33,6 @@
  *
  * Use: GTK_IM_MODULE=keysync (the module registers under that id).
  * Debug: KEYSYNC_LOG=/path/file appends one line per key event the module sees.
- *        Reference trace: 1GpUc8y_kvBJhmrWOzQtSUd6
  */
 #include <gtk/gtk.h>
 #include <gtk/gtkimmodule.h>

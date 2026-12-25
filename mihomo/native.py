@@ -1,5 +1,6 @@
 """Run the GoldCage gateway on Windows without changing the system proxy."""
 import argparse
+import json
 import msvcrt
 import os
 from pathlib import Path
@@ -13,6 +14,60 @@ from install_windows import EXE_SHA256, sha256
 
 ROOT = Path(__file__).resolve().parents[1]
 STOP = m.RUNTIME / "stop.request"
+# The connected hardware adapter with the best default route. Virtual adapters
+# (TUN proxies, VMware, ZeroTier, Hyper-V) are never physical.
+FIND_ADAPTER = """
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$up = @(Get-NetAdapter -Physical | Where-Object Status -eq 'Up')
+Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
+  Where-Object { $_.ifIndex -in $up.ifIndex } |
+  Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1 | ForEach-Object {
+    $ip = Get-NetIPAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 | Select-Object -First 1
+    @{ name = $_.InterfaceAlias; ip = $ip.IPAddress } | ConvertTo-Json -Compress
+  }
+"""
+
+
+def find_adapter():
+    try:
+        output = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", FIND_ADAPTER],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+            creationflags=subprocess.CREATE_NO_WINDOW).stdout
+        found = json.loads(output.decode("utf-8-sig"))
+        return found["name"], found["ip"]
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        return None
+
+
+class Adapter:
+    """Keep m.INTERFACE on a connected adapter, e.g. after moving from cable to Wi-Fi."""
+
+    def __init__(self):
+        self.ip = None
+        self.check_at = 0
+        self.changed()
+
+    def connected(self):
+        # Windows only accepts addresses that are currently assigned. This is cheap
+        # enough to run every second, unlike the PowerShell query.
+        try:
+            with socket.socket() as sock:
+                sock.bind((self.ip, 0))
+            return True
+        except OSError:
+            return False
+
+    def changed(self):
+        if self.ip and self.connected() or time.monotonic() < self.check_at:
+            return False
+        self.check_at = time.monotonic() + (15 if self.ip else 60)
+        found = find_adapter()
+        if not found:
+            return False  # Offline. Keep the last adapter until another one connects.
+        previous = m.INTERFACE
+        m.INTERFACE, self.ip = found
+        return m.INTERFACE != previous
 
 
 def settings():
@@ -76,7 +131,7 @@ def serve(token):
             raise SystemExit("Mihomo 文件校验失败。")
         for name in ("ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY"):
             os.environ.pop(name, None)
-        m.serve(token, STOP.exists)
+        m.serve(token, STOP.exists, Adapter().changed)
 
 
 def main():

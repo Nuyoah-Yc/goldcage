@@ -8,7 +8,7 @@
 <meta name="description" content="在 Docker 里运行的隔离 Linux 桌面，预装 Claude、ChatGPT（含 Codex）、Google Antigravity、Gemini CLI 和 Chrome；外网流量经宿主机代理或内置 Mihomo，每个实例独立登录。源码公开，非商用许可。">
 <meta property="og:title" content="GoldCage">
 <meta property="og:description" content="在 Docker 里运行的隔离 Linux 桌面，预装 Claude、ChatGPT（含 Codex）、Google Antigravity、Gemini CLI 和 Chrome；外网流量经宿主机代理或内置 Mihomo，每个实例独立登录。">
-<meta property="og:image" content="https://jidouqie.github.io/goldcage/assets/og.jpg">
+<meta property="og:image" content="assets/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="675">
 <meta property="og:image:alt" content="GoldCage · 日出映亮雪峰和湖面">
@@ -142,7 +142,6 @@ footer h3{font-size:16px;margin-bottom:6px}
   <a class="opt" href="#isolation">怎么隔离</a>
   <a href="#start">快速开始</a>
   <a class="opt" href="#limits">已知限制</a>
-  <a href="https://github.com/jidouqie/goldcage">GitHub</a>
  </div>
 </nav>
 
@@ -158,7 +157,7 @@ footer h3{font-size:16px;margin-bottom:6px}
    <p class="lead">在浏览器里打开 <code>127.0.0.1:3000</code>，登录 Docker 中的隔离 Linux 桌面。打开 Claude、Codex 或 Google Antigravity，也可以使用 Gemini 网页版和四款命令行工具。外网流量通过宿主机代理或内置 Mihomo 转发。</p>
    <div class="cta">
     <a class="btn main" href="#start">快速开始</a>
-    <a class="btn ghost" href="https://github.com/jidouqie/goldcage">查看源码</a>
+    <a class="btn ghost" href="#inside">查看预装应用</a>
    </div>
    <p class="fine">支持 Linux、macOS 和 Windows。源码公开，非商业用途可免费使用。</p>
   </div>
@@ -203,7 +202,7 @@ footer h3{font-size:16px;margin-bottom:6px}
       </div>
       <div class="ctr desk">
        <h3>desktop 容器</h3>
-       <ul><li>Selkies 网页桌面 → XFCE</li><li>Claude · ChatGPT（含 Codex）· Antigravity App · Chrome</li><li>Claude Code · Codex CLI · Antigravity CLI · Gemini CLI</li><li>/config 数据卷，可选挂载工作目录</li></ul>
+       <ul><li>Selkies 网页桌面 → KDE Plasma（Ubuntu 26.04 LTS）</li><li>Claude · ChatGPT（含 Codex）· Antigravity App · Chrome</li><li>Claude Code · Codex CLI · Antigravity CLI · Gemini CLI</li><li>/config 数据卷，可选挂载工作目录</li></ul>
       </div>
      </div>
     </div>
@@ -238,7 +237,8 @@ footer h3{font-size:16px;margin-bottom:6px}
    <p>确保有 <code>/dev/net/tun</code>、Bash、curl 和 OpenSSL。全新部署时，在仓库根目录运行以下命令。将 7890 改成 Docker 网桥可访问的 HTTP / SOCKS5 混合端口。</p>
    <div class="code"><pre><code>bash linux/goldcage.sh init --proxy 7890
 bash linux/goldcage.sh start</code></pre><button type="button">复制</button></div>
-   <p>使用内置 Mihomo 时，第一行改用 <code>bash linux/goldcage.sh init --mihomo</code>。已有配置只运行第二行。启动后在浏览器打开 <code>http://127.0.0.1:3000</code>，登录信息见 <code>.env</code>。远程访问见 <a href="https://github.com/jidouqie/goldcage#linux-部署">Linux 部署与 SSH 隧道</a>。</p>
+   <p>使用内置 Mihomo 时，第一行改用 <code>bash linux/goldcage.sh init --mihomo</code>。已有配置只运行第二行。启动后在浏览器打开 <code>http://127.0.0.1:3000</code>，登录信息见 <code>.env</code>。远程部署时，在本机打开 SSH 隧道，将 <code>user@host</code> 换成服务器账号和地址。</p>
+   <div class="code"><pre><code>ssh -N -L 127.0.0.1:3000:127.0.0.1:3000 user@host</code></pre><button type="button">复制</button></div>
   </div>
   <h3 class="lead">macOS 与 Windows 手动部署</h3>
   <ol class="steps" id="steps"></ol>
@@ -251,7 +251,7 @@ bash linux/goldcage.sh start</code></pre><button type="button">复制</button></
   <h2>已知限制</h2>
   <p class="lead">GoldCage 限制桌面应用及其打开的网页通过常见途径读取你电脑的硬件、网络和地区特征。它不是防御恶意代码的沙箱。</p>
   <div class="lim" id="lim"></div>
-  <p class="more"><a href="https://github.com/jidouqie/goldcage/blob/main/docs/architecture.md">完整的技术架构与安全模型 →</a></p>
+  <p class="more"><a href="architecture.md">完整的技术架构与安全模型 →</a></p>
  </div>
 </section>
 
@@ -259,11 +259,11 @@ bash linux/goldcage.sh start</code></pre><button type="button">复制</button></
  <div class="wrap">
   <div>
    <h3>许可</h3>
-   <p>GoldCage 的代码、脚本和文档采用 <a href="https://github.com/jidouqie/goldcage/blob/main/LICENSE">PolyForm Noncommercial 1.0.0</a>：可以免费用于个人、学习、研究和非营利用途，禁止商用。</p>
+   <p>GoldCage 的代码、脚本和文档采用 <a href="https://polyformproject.org/licenses/noncommercial/1.0.0">PolyForm Noncommercial 1.0.0</a>：可以免费用于个人、学习、研究和非营利用途，禁止商用。</p>
   </div>
   <div>
    <h3>项目图标与宣传图</h3>
-   <p>雪峰日出图标、桌面壁纸和宣传图采用同一主题。<a href="https://github.com/jidouqie/goldcage/blob/main/docs/assets/README.md">查看图片来源和用途</a>。</p>
+   <p>雪峰日出图标、桌面壁纸和宣传图采用同一主题。<a href="assets/README.md">查看图片来源和用途</a>。</p>
   </div>
   <div>
    <h3>声明</h3>
