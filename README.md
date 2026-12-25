@@ -393,6 +393,7 @@ Linux 和 Windows 脚本只管理默认实例。手动多开请使用独立的 C
   - macOS 原生菜单栏会优先拦截普通浏览器的 `Cmd+W`。建议把 `http://127.0.0.1:3000` 装成独立 App：Chrome 菜单 →「投射、保存和分享」→「将页面作为应用安装…」，在弹出的对话框里可以把名字改成 **`GoldCage`**。应用默认名字取自 `.env` 的 `UI_TITLE`（默认 `Desktop`：这个值在容器里也读得到，所以默认不用项目名；不在乎的话可以直接设成 `UI_TITLE=GoldCage`）。然后在 **系统设置 → 键盘 → 键盘快捷键 → App 快捷键** 中，单独给这个 App 把 `关闭窗口`（英文 `Close Window`）改绑为其他组合键（如 `⌃⌥⌘W`）；或在窗口模式下直接使用 **`Ctrl+W`**。
 - **多块显示器**：浏览器窗口在 Retina 屏和普通屏之间拖动时，桌面的分辨率和界面大小保持不变。网页客户端把像素密度固定为 `BOX_SCALE`，普通屏上的画面是按 2 倍分辨率渲染后缩小显示，更清晰。
 - **时区与地区**。在实例的 `.env` 中指定 IANA 时区，例如 `BOX_TZ=America/New_York`。保存工作后执行 `docker compose up -d --no-deps desktop` 重新创建桌面。已运行的容器仅重启不会重新读取环境变量。时区会自动适用夏令时规则，不会随代理切换自动改变。
+- **麦克风和摄像头**。默认在网页侧边栏手动打开。在 `.env` 设置 `SELKIES_MICROPHONE_ON_START=demand` 和 `SELKIES_WEBCAM_ON_START=demand` 并重新创建桌面后，桌面里的程序使用设备时，本机浏览器才请求权限。授权后桌面里的程序就能录音录像，不用时请在浏览器的网站设置里收回。局域网访问需要 HTTPS，浏览器不允许普通 HTTP 地址使用这些设备。
 - **容器限制**：
   - Claude Desktop 的 **Cowork**（需 KVM 嵌套虚拟化）在 Docker 容器内不可用，建议直接用桌面里的 **Claude Code** 替代。
   - Docker Desktop for Mac 无物理 GPU 直通，重度编译或视频硬件转码可通过 `hostrun` 交给物理宿主机执行。

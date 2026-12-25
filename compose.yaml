@@ -124,6 +124,9 @@ services:
       SELKIES_CPU_ENCODE_THREADING: "true"
       SELKIES_FRAMERATE: "60,8-120"
       SELKIES_MAC_CMD_AS_CTRL: "true"
+      # 麦克风和摄像头转发：false 需在侧边栏手动打开。demand 让桌面一直有虚拟设备，程序使用时才向本机浏览器请求权限。
+      SELKIES_MICROPHONE_ON_START: ${SELKIES_MICROPHONE_ON_START:-false}
+      SELKIES_WEBCAM_ON_START: ${SELKIES_WEBCAM_ON_START:-false}
       # 浏览器标签页标题和"安装为 App"时的名字。容器里的进程也能读到它，所以默认用通用名字
       TITLE: ${UI_TITLE:-Desktop}
       # 硬件身份（DMI）、machine-id 不再通过环境变量传入：由 10-identity 首次启动时随机生成，存在数据卷里

@@ -102,6 +102,18 @@ class ComposeTests(unittest.TestCase):
                 env = json.loads(result.stdout)["services"]["desktop"]["environment"]
                 self.assertEqual(env["TZ"], timezone or "America/Los_Angeles")
 
+    def test_media_forwarding(self):
+        for value in (None, "demand"):
+            with self.subTest(value=value):
+                if value:
+                    (self.directory / ".env").write_text(
+                        f"SELKIES_MICROPHONE_ON_START={value}\nSELKIES_WEBCAM_ON_START={value}\n", encoding="utf-8")
+                result = self.config("gc-media", 3000, "desktop", secrets.token_hex(24))
+                self.assertEqual(result.returncode, 0, "docker compose config failed")
+                env = json.loads(result.stdout)["services"]["desktop"]["environment"]
+                self.assertEqual(env["SELKIES_MICROPHONE_ON_START"], value or "false")
+                self.assertEqual(env["SELKIES_WEBCAM_ON_START"], value or "false")
+
     def test_pinned_base_and_profile(self):
         dockerfile = (self.directory / "desktop/Dockerfile").read_text(encoding="utf-8")
         self.assertRegex(dockerfile, re.compile(r"^ARG BASE_IMAGE=\S+" + DIGEST, re.M))

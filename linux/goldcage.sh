@@ -25,6 +25,7 @@ EOF
 # Compose 的 shell 变量优先级高于 .env。实例设置仅从文件读取，不执行文件内容。
 unset COMPOSE_PROFILES MIHOMO_SECRET HOST_PROXY_PORT MIHOMO_PANEL_PORT MIHOMO_DASHBOARD_PORT
 unset PROXY_URL DESKTOP_IMAGE BOX_SCALE BOX_TZ UI_TITLE MEM_LIMIT SELKIES_USE_CSS_SCALING
+unset SELKIES_MICROPHONE_ON_START SELKIES_WEBCAM_ON_START
 
 init_config() {
   local host=host.docker.internal port=7890 profile="" config template secret proxy

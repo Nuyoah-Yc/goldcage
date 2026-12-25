@@ -14,7 +14,9 @@ fi
 SCALE_FLAG=""; [ "$SCALE" != "1" ] && SCALE_FLAG=" --force-device-scale-factor=${SCALE}"
 EXTRA_FLAGS="--lang=en-US --force-webrtc-ip-handling-policy=disable_non_proxied_udp${SCALE_FLAG}"
 # KDE 下 Electron 默认改用 KWallet。显式指定 gnome-libsecret 才会沿用 GNOME 钥匙环，Electron safeStorage 才会持久化 OAuth token，避免每次重弹 Approve
-DESKTOP_FLAGS="${EXTRA_FLAGS} --password-store=gnome-libsecret"
+# 容器没有显卡，Chromium 又会屏蔽 Mesa 的软件渲染，WebGL 默认不可用。允许改用自带的 SwiftShader（CPU 渲染）。
+# Chrome/Chromium 由托管策略 EnableUnsafeSwiftShader 开启，Electron 应用不读该策略，只能用命令行开关。
+DESKTOP_FLAGS="${EXTRA_FLAGS} --password-store=gnome-libsecret --enable-unsafe-swiftshader"
 # Chrome/Chromium 额外加 --password-store=basic 避免刚开机时弹出 GNOME Keyring 解锁授权窗
 CHROME_FLAGS="${EXTRA_FLAGS} --password-store=basic --no-first-run --no-default-browser-check"
 mkdir -p "$APPS" "$H/Desktop"

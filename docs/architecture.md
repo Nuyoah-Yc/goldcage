@@ -107,6 +107,8 @@ Mihomo 通过 HTTPS 获取订阅，下载路径独立于待加载的节点组。
 | 网页标题 | `UI_TITLE`（默认 `Desktop`），也是 Chrome"安装为应用"时的默认名字。它也会出现在 Selkies 进程的环境里，所以默认不用项目名；安装时可以在 Chrome 的对话框里改名 | `compose.yaml` |
 | 硬件可见性 | 原生 Linux 上可见部分宿主机信息。macOS 和 Windows 使用 Docker Desktop 的 Linux 虚拟机，部分硬件信息由虚拟机提供 | 宿主机内核与 Docker 运行环境 |
 | Chrome 语言与同步 | 托管策略：`ApplicationLocaleValue=en-US`、`ForcedLanguages`、`SpellcheckLanguage`，禁止同步 `preferences` | `desktop/root/etc/opt/chrome/policies/managed/` |
+| WebGL | 容器没有显卡，Chrome 会屏蔽 Mesa 的软件渲染（llvmpipe），也不再自动回退。托管策略 `EnableUnsafeSwiftShader` 和 Electron 启动器的 `--enable-unsafe-swiftshader` 允许使用 SwiftShader，网页读到的渲染器是 SwiftShader，不是宿主机显卡。WebGPU 默认不可用：开关 `--enable-unsafe-webgpu` 能让它使用 SwiftShader，但 Chrome 每次启动都会显示安全警告条 | `desktop/root/etc/`、`box-launchers` |
+| 麦克风和摄像头 | Selkies 转发本机浏览器的设备。默认在侧边栏手动打开，`.env` 设为 `demand` 时桌面一直有虚拟设备，程序使用时才请求权限 | `compose.yaml` |
 | Chrome 首选语言 | 每次启动把 `Preferences` 里的 `accept_languages` 改回 `en-US,en`，并清掉同步带进来的中文项 | `30-user-setup` |
 | 输入法 | 容器里不运行任何输入法进程（fcitx5 已安装，但默认不启动）。中文由宿主机的输入法组字，经 Selkies 送进来 | `30-user-setup`、第 7 节 |
 

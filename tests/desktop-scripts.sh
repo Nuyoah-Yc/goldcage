@@ -110,6 +110,14 @@ grep -Fxq 'Exec=konsole --workdir /workspace/code -p "LocalTabTitleFormat=Gemini
 grep -q -- '--app=https://gemini.google.com/app$' "$T/config/Desktop/gemini-web.desktop"
 grep -Fxq 'Name=Update Apps' "$T/config/Desktop/claude-update.desktop"
 if grep -q -- '--no-sandbox' "$T/config/Desktop/"*.desktop; then exit 1; fi
+# 软件 WebGL：Electron 应用靠开关，浏览器靠托管策略。
+for launcher in claude chatgpt antigravity-app; do
+  grep -q '^Exec=.* --enable-unsafe-swiftshader ' "$T/config/Desktop/$launcher.desktop"
+done
+if grep -q -- '--enable-unsafe-swiftshader' "$T/config/Desktop/google-chrome.desktop"; then exit 1; fi
+for policy in opt/chrome chromium; do
+  grep -q '"EnableUnsafeSwiftShader": true' "desktop/root/etc/$policy/policies/managed/managed_policies.json"
+done
 
 # 用临时网页和用户目录验证缩放、壁纸启动项，以及同名用户文件的保留。
 mkdir -p "$T/selkies"/{web,web-fixed}
