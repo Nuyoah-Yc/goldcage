@@ -25,6 +25,7 @@ import java.math.BigDecimal
  * @property hostAccess 是否允许桌面访问宿主机与局域网
  * @property microphone 是否按需转发麦克风
  * @property webcam 是否按需转发摄像头
+ * @property userIds 使用人的用户主键，整体替换；修改时不传表示不变
  * @property retained 继续使用已删除桌面保留下来的数据，值为那台桌面的主键（仅新增）；留空自动创建数据卷
  * @property start 新增后是否立即启动（仅新增）
  */
@@ -49,6 +50,7 @@ data class DesktopWriteRequest(
     val hostAccess: Boolean? = null,
     val microphone: Boolean? = null,
     val webcam: Boolean? = null,
+    val userIds: List<Long>? = null,
     val retained: Long? = null,
     val start: Boolean? = null,
 )

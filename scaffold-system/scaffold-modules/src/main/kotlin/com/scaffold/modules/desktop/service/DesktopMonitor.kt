@@ -300,11 +300,14 @@ class DesktopMonitor(
 
     // ── 推送 ──
 
+    /** 推送 [scope] 范围内的桌面。 */
+    fun stream(scope: DataScopeCriteria): SseEmitter = stream { visible(it, scope) }
+
     /**
-     * 打开一条推送连接。内容按 [scope] 过滤，每次推送都重新查询可见范围；
+     * 打开一条推送连接。每次推送都用 [view] 重新换成当前账号可以看到的内容；
      * 连接到 [STREAM_LIFETIME] 自动结束，由前端重连并重新校验登录与权限。
      */
-    fun stream(scope: DataScopeCriteria): SseEmitter {
+    fun stream(view: (RuntimeSnapshot) -> Any): SseEmitter {
         if (viewers.get() >= MAX_VIEWERS) throw BusinessException("同时查看的人数过多，请稍后再试")
         // 第一次推送就要有内容，先保证状态是新的
         snapshot()
@@ -318,7 +321,7 @@ class DesktopMonitor(
         ensureLoop()
         threads.execute {
             try {
-                push(emitter, scope, open)
+                push(emitter, view, open)
             } catch (ex: Exception) {
                 // 浏览器离开页面时写入失败属于正常结束
                 log.debug("实时状态推送结束：{}", ex.message)
@@ -330,7 +333,7 @@ class DesktopMonitor(
         return emitter
     }
 
-    private fun push(emitter: SseEmitter, scope: DataScopeCriteria, open: AtomicBoolean) {
+    private fun push(emitter: SseEmitter, view: (RuntimeSnapshot) -> Any, open: AtomicBoolean) {
         var sent = -1L
         while (open.get() && !closed) {
             val latest = awaitVersion(sent)
@@ -340,7 +343,7 @@ class DesktopMonitor(
                 continue
             }
             sent = latest
-            emitter.send(SseEmitter.event().name("snapshot").data(visible(current, scope)))
+            emitter.send(SseEmitter.event().name("snapshot").data(view(current)))
         }
     }
 

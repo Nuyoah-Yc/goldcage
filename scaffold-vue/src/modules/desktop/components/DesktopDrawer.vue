@@ -10,7 +10,7 @@ import { desktopApi, type ContainerView, type DesktopConnection, type DesktopRow
 import type { UsageHistory } from '../runtime'
 import { openDesktop, operate } from '../actions'
 import { desktopAddress } from '../utils/address'
-import { allowedActions, formatGb, formatRate, formatUptime, readableLogs, STATUS } from '../utils/format'
+import { allowedActions, formatGb, formatRate, formatUptime, readableLogs, STATUS, userNames } from '../utils/format'
 import DesktopBackups from './DesktopBackups.vue'
 import DesktopScreen from './DesktopScreen.vue'
 import LiveTrace from './LiveTrace.vue'
@@ -121,6 +121,7 @@ const config = computed(() => {
   const row = shown.value
   if (!row) return []
   return [
+    { label: '使用人', value: userNames(row.users) || '没有分配', wide: true },
     { label: '桌面镜像', value: props.runtime?.desktop?.image ?? '启动时使用统一的桌面镜像' },
     { label: '主机名', value: row.hostname },
     { label: '时区', value: row.timezone },

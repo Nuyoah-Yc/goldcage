@@ -10,6 +10,8 @@ const props = withDefaults(defineProps<{
   running: boolean
   /** 刷新间隔（毫秒） */
   interval?: number
+  /** 取画面的接口；不传时用管理端的，需要相应权限 */
+  source?: (id: number) => Promise<Blob>
 }>(), {
   interval: 6000,
 })
@@ -28,11 +30,11 @@ function show(url: string) {
 
 async function load() {
   window.clearTimeout(timer)
-  if (!props.running || !visible || loading || disposed || !hasPermission('desktop:instance:screen')) return
+  if (!props.running || !visible || loading || disposed || (!props.source && !hasPermission('desktop:instance:screen'))) return
   if (!document.hidden) {
     loading = true
     try {
-      const blob = await desktopApi.screen(props.id)
+      const blob = await (props.source ?? desktopApi.screen)(props.id)
       if (!disposed && props.running) show(URL.createObjectURL(blob))
     } catch {
       // 桌面刚启动或正在切换分辨率时可能取不到，下一轮再试

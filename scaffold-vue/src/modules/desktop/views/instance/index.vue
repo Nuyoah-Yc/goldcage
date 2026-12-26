@@ -12,7 +12,7 @@ import { fetchAllPages } from '@/utils/pages'
 import { desktopApi, type AdoptionCandidate, type DesktopAction, type DesktopRow, type DesktopStatus } from '../../api'
 import { useDesktopRuntime } from '../../runtime'
 import { isSubmitting, openDesktop, operate, operateAll } from '../../actions'
-import { allowedActions, formatGb, formatUptime, STATUS } from '../../utils/format'
+import { allowedActions, formatGb, formatUptime, STATUS, userNames } from '../../utils/format'
 import AdoptDialog from '../../components/AdoptDialog.vue'
 import DesktopCard from '../../components/DesktopCard.vue'
 import DesktopDrawer from '../../components/DesktopDrawer.vue'
@@ -37,6 +37,7 @@ const columns: Column[] = [
   { key: 'name', title: '桌面', minWidth: 190, sortable: true },
   { key: 'status', title: '状态', minWidth: 170 },
   { key: 'usage', title: '资源占用', width: 190 },
+  { key: 'users', title: '使用人', minWidth: 130 },
   { key: 'scope', title: '访问范围', width: 110 },
   { key: 'proxy', title: '上网方式', minWidth: 170 },
   { key: 'uptime', title: '已运行', width: 120 },
@@ -67,7 +68,7 @@ const countOf = (key: string) => cards.value.filter(row => groupOf(row) === key)
 const visibleCards = computed(() => {
   const key = keyword.value.trim().toLowerCase()
   return cards.value.filter(row => (group.value === 'all' || groupOf(row) === group.value)
-    && (!key || [row.name, row.hostname, row.remark ?? ''].some(text => text.toLowerCase().includes(key))))
+    && (!key || [row.name, row.hostname, row.remark ?? '', userNames(row.users)].some(text => text.toLowerCase().includes(key))))
 })
 
 const latestCards = createLatest()
@@ -146,7 +147,7 @@ const usageText = (row: DesktopRow) => runtimeOf(row)?.usage ?? null
     :list="list"
     :columns="columns"
     :alt-view="view === 'card'"
-    :min-width="1240"
+    :min-width="1370"
     selectable
   >
     <template #actions>
@@ -184,7 +185,7 @@ const usageText = (row: DesktopRow) => runtimeOf(row)?.usage ?? null
       <div v-if="cards.length" class="board-toolbar">
         <Segmented v-model="group" label="按状态筛选" :options="groups" />
         <span class="spacer" />
-        <TextInput v-model="keyword" icon="search" placeholder="名称 / 主机名 / 备注" clearable />
+        <TextInput v-model="keyword" icon="search" placeholder="名称 / 使用人 / 备注" clearable />
       </div>
       <div v-if="visibleCards.length" class="desk-grid">
         <DesktopCard
@@ -242,6 +243,7 @@ const usageText = (row: DesktopRow) => runtimeOf(row)?.usage ?? null
       </div>
       <span v-else class="muted">—</span>
     </template>
+    <template #cell-users="{ row }"><span class="muted">{{ userNames(row.users) || '—' }}</span></template>
     <template #cell-scope="{ row }"><span class="muted">{{ row.lanAccess ? '局域网' : '仅本机' }}</span></template>
     <template #cell-proxy="{ row }"><span class="muted">{{ row.proxyType === 'direct' ? '直连' : `${row.proxyHost}:${row.proxyPort}` }}</span></template>
     <template #cell-uptime="{ row }"><span class="tnum soft">{{ formatUptime(runtimeOf(row)?.startedAt ?? null, now) || '—' }}</span></template>

@@ -13,7 +13,7 @@ npm run build
 
 默认地址为 `http://localhost:5173`，`/api` 代理到 `http://localhost:8080`，可通过 `VITE_API_PROXY_TARGET` 指定其他本地后端。后端与数据库准备见 [根目录 README](../README.md)。
 
-种子管理员 `admin` 的开发密码为 `admin123`，验证码按图片输入，参数 `sys.account.captchaEnabled` 为 `false` 时不显示。非管理员菜单来自角色授权；无菜单账号显示明确的权限分配提示。
+种子管理员 `admin` 的开发密码为 `admin123`，验证码按图片输入，参数 `sys.account.captchaEnabled` 为 `false` 时不显示。非管理员菜单来自角色授权；无菜单账号登录后进入「我的桌面」。
 
 ## 目录
 
@@ -27,7 +27,7 @@ npm run build
 | `src/components/layout` | 外壳、侧栏、顶栏、命令搜索、外观与密码弹窗 |
 | `src/composables` | 列表、字典 / 部门缓存、外观、动效、焦点与确认框 |
 | `src/styles` | 令牌、基础、材质、控件、外壳、页面六层样式 |
-| `src/views` | 登录、工作台、10 个管理页、无权限与未匹配页面 |
+| `src/views` | 门户首页、我的桌面、登录、工作台、10 个管理页与未匹配页面 |
 | `scripts/session-regression.py` | 真实浏览器会话、路由竞态与低权限回归 |
 
 ## 扩展约定

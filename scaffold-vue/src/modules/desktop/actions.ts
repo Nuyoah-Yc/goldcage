@@ -1,8 +1,8 @@
 import { reactive } from 'vue'
 import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
-import { desktopApi, type DesktopAction, type DesktopRow, type RuntimeView } from './api'
-import { desktopAddress, withLogin } from './utils/address'
+import { desktopApi, myDesktopApi, type DesktopAction, type DesktopConnection, type DesktopRow, type MyDesktop, type RuntimeView } from './api'
+import { desktopAddress, withLogin, type DesktopEndpoint } from './utils/address'
 
 const ACTION_TEXT: Record<DesktopAction, string> = { start: '启动', stop: '停止', restart: '重启' }
 
@@ -11,7 +11,7 @@ const submitting = reactive(new Set<number>())
 
 export const isSubmitting = (id: number) => submitting.has(id)
 
-export async function operate(row: DesktopRow, action: DesktopAction) {
+export async function operate(row: Pick<DesktopRow, 'id' | 'name'>, action: DesktopAction, submit = desktopApi.operate) {
   if (submitting.has(row.id)) return
   if (action !== 'start') {
     const ok = await confirm({
@@ -24,7 +24,7 @@ export async function operate(row: DesktopRow, action: DesktopAction) {
   }
   submitting.add(row.id)
   try {
-    await desktopApi.operate(row.id, action)
+    await submit(row.id, action)
   } catch (error) {
     toastError(error, `${ACTION_TEXT[action]}失败`)
   } finally {
@@ -50,21 +50,29 @@ export async function operateAll(rows: DesktopRow[], action: DesktopAction) {
   else pushToast(`已提交 ${rows.length} 台桌面的${ACTION_TEXT[action]}`)
 }
 
-/** 在新标签页打开桌面并自动登录 */
-export async function openDesktop(row: DesktopRow, runtime: RuntimeView | null) {
-  const known = runtime?.endpoint && desktopAddress(runtime.endpoint, window.location.hostname)
-  if (known && !known.reachable) return pushToast(known.reason!, 'info')
+const LOCAL_ONLY = '这台桌面目前只能在它所在的电脑上打开。请在编辑中把「谁可以打开」设为局域网，保存并重启桌面'
+export const MY_LOCAL_ONLY = '这台桌面目前只能在它所在的电脑上打开，请联系管理员开放局域网访问'
+
+export const openDesktop = (row: DesktopRow, runtime: RuntimeView | null) =>
+  launch(runtime?.endpoint ?? null, () => desktopApi.connection(row.id), LOCAL_ONLY)
+
+export const openMyDesktop = (desktop: MyDesktop) =>
+  launch(desktop.endpoint, () => myDesktopApi.connection(desktop.id), MY_LOCAL_ONLY)
+
+/** 在新标签页打开桌面并自动登录；localOnly 是当前设备打不开时的说明 */
+async function launch(endpoint: DesktopEndpoint | null, connect: () => Promise<DesktopConnection>, localOnly: string) {
+  if (endpoint && !desktopAddress(endpoint, window.location.hostname).reachable) return pushToast(localOnly, 'info')
   // 先同步打开空白页，等接口返回后再打开会被浏览器当成弹窗拦截
   const tab = window.open('about:blank', '_blank')
   if (!tab) return pushToast('浏览器拦截了新标签页，请允许本站弹出窗口', 'danger')
   // 桌面里的网页不应能控制管理后台所在的标签页
   tab.opener = null
   try {
-    const connection = await desktopApi.connection(row.id)
+    const connection = await connect()
     const address = desktopAddress(connection.endpoint, window.location.hostname)
     if (!address.reachable) {
       tab.close()
-      return pushToast(address.reason!, 'info')
+      return pushToast(localOnly, 'info')
     }
     tab.location.href = withLogin(address.url, connection.loginUser, connection.loginPassword)
   } catch (error) {

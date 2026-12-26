@@ -53,7 +53,7 @@ async function leave() {
   await task
 }
 
-function onCommandAction(name: 'appearance' | 'password' | 'logout') {
+function onAccountAction(name: 'appearance' | 'password' | 'logout') {
   if (name === 'appearance') appearanceOpen.value = true
   else if (name === 'password') passwordOpen.value = true
   else onLogout()
@@ -89,9 +89,7 @@ onBeforeUnmount(() => {
         <Topbar
           @toggle-rail="toggleRail"
           @command="commandOpen = true"
-          @appearance="appearanceOpen = true"
-          @password="passwordOpen = true"
-          @logout="onLogout"
+          @account="onAccountAction"
         />
         <main ref="content" class="content" tabindex="-1" @scroll.passive="onContentScroll">
           <router-view v-slot="{ Component }">
@@ -102,7 +100,7 @@ onBeforeUnmount(() => {
         </main>
       </div>
     </div>
-    <CommandPalette :open="commandOpen" @close="commandOpen = false" @action="onCommandAction" />
+    <CommandPalette :open="commandOpen" @close="commandOpen = false" @action="onAccountAction" />
     <AppearanceDialog :open="appearanceOpen" @close="appearanceOpen = false" />
     <PasswordDialog :open="passwordOpen" @close="passwordOpen = false" @changed="leave" />
   </div>

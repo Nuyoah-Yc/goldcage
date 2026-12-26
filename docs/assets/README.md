@@ -30,4 +30,4 @@
 | 文件 | 尺寸（像素） | 用途 |
 |---|---|---|
 | console.jpg | 2160×1350 | README 中的管理后台 |
-| desktop.jpg | 1600×900 | README 中的桌面 |
+| desktop.jpg | 1600×900 | README 中的桌面；门户首页用的是 `scaffold-vue/src/assets` 里的副本，重新拍摄后一起替换 |

@@ -34,6 +34,12 @@ export function allowedActions(status: DesktopStatus) {
   }
 }
 
+/** 使用人可以执行的操作：备份由管理员发起，使用人不能停止它。 */
+export function myActions(status: DesktopStatus) {
+  const { open, start, stop, restart } = allowedActions(status)
+  return { open, start, stop: stop && status !== 'backing_up', restart }
+}
+
 export const formatRate = (bytesPerSecond: number) => `${formatSize(Math.round(bytesPerSecond))}/s`
 
 export const formatGb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1)
@@ -78,3 +84,6 @@ export function sparkPath(values: number[], max: number, size = 60) {
   const line = `M${points.join(' L')}`
   return { line, area: `${line} L100,100 L${start.toFixed(2)},100 Z` }
 }
+
+/** 使用人的名字，多个用顿号隔开；没有分配时为空 */
+export const userNames = (users: Array<{ nickname: string | null; username: string }>) => users.map(user => user.nickname || user.username).join('、')

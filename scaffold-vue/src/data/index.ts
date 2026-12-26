@@ -2,11 +2,13 @@
    品牌与全局配置：换品牌只改这里。
    ============================================================ */
 export const APP = Object.freeze({
-  name: '通用后台管理系统',
+  name: 'GoldCage',
+  /** 名称下面的小字，用于门户和登录页 */
+  tagline: '远程桌面',
   shortName: '管理后台',
   subtitle: 'Admin Console',
   version: 'v1.0.0',
-  copyright: `© ${new Date().getFullYear()} 通用后台管理系统`,
+  copyright: `© ${new Date().getFullYear()} GoldCage`,
 })
 
 /* ── 导航 ─────────────────────────────────────────────────── */

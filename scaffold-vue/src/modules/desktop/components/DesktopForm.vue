@@ -4,6 +4,7 @@ import Icon from '@/components/Icon.vue'
 import { Field, RadioGroup, Segmented, Select, Switch, TextInput, type SelectOption } from '@/components/ui'
 import { FormDialog } from '@/components/business'
 import { pushToast, toastError } from '@/composables/toast'
+import { hasPermission } from '@/directives/permission'
 import { pattern, required, validate, type Rule } from '@/utils/validate'
 import { desktopApi, type DesktopOptions, type DesktopRow, type DesktopWriteRequest, type ProxyType } from '../api'
 
@@ -31,6 +32,7 @@ const emptyForm = () => ({
   loginUser: 'desktop', loginPassword: '',
   proxyType: 'socks5' as ProxyType, proxyHost: '', proxyPort: null as number | null, proxyUsername: '', proxyPassword: '',
   clearProxyPassword: false, hostAccess: false, microphone: false, webcam: false,
+  userIds: [] as Array<string | number>,
   /** 继续使用保留的数据，0 表示全新开始 */
   retained: 0,
   /** 新增：保存后启动；编辑运行中的桌面：保存后重启 */
@@ -49,6 +51,23 @@ const dataOptions = computed<SelectOption[]>(() => [
   { label: '全新开始', value: 0 },
   ...(options.value?.retained ?? []).map(item => ({ label: `继续使用「${item.name}」保留的数据`, value: item.id })),
 ])
+
+/* ── 使用人 ── */
+const assignable = computed(() => hasPermission('desktop:instance:assign'))
+const userOptions = computed<SelectOption[]>(() => {
+  const listed = (options.value?.users ?? []).map(user => ({ label: user.nickname || user.username, value: user.id, hint: user.username }))
+  // 已停用或不在自己管理范围内的人也要显示出来，才能看到并移除
+  const others = (props.row?.users ?? []).filter(user => !listed.some(item => item.value === user.userId))
+    .map(user => ({ label: `${user.nickname || user.username}${user.active ? '' : '（已停用）'}`, value: user.userId, hint: user.username }))
+  return [...others, ...listed]
+})
+const usersBefore = computed(() => (props.row?.users ?? []).map(user => user.userId))
+const usersChanged = computed(() => form.userIds.length !== usersBefore.value.length || usersBefore.value.some(id => !form.userIds.includes(id)))
+const usersHint = computed(() => {
+  if (usersBefore.value.some(id => !form.userIds.includes(id))) return '移除使用人会更换桌面的登录密码，重启桌面后生效，之后对方就打不开了'
+  if (form.userIds.length && form.scope === 'local') return '这台桌面现在只能在本机打开。使用人要从其他设备打开时，请在「访问与网络」里改为局域网'
+  return '对方登录后，在「我的桌面」里打开、启动和停止这台桌面，看不到后台菜单'
+})
 const zones = ((Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.('timeZone') ?? ['America/New_York', 'America/Los_Angeles', 'Asia/Shanghai'])
 
 let loadId = 0
@@ -66,6 +85,7 @@ watch(() => props.open, async (open) => {
       memoryGb: row.memoryMb / 1024, cpuLimit: row.cpuLimit, scope: row.lanAccess ? 'lan' : 'local',
       allowedOrigins: row.allowedOrigins ?? '', loginUser: row.loginUser, proxyType: row.proxyType, proxyHost: row.proxyHost ?? '', proxyPort: row.proxyPort,
       proxyUsername: row.proxyUsername ?? '', hostAccess: row.hostAccess, microphone: row.microphone, webcam: row.webcam,
+      userIds: [...usersBefore.value],
     })
   }
   try {
@@ -112,7 +132,7 @@ function check() {
 }
 
 function payload(): DesktopWriteRequest {
-  const { memoryGb, scope, clearProxyPassword, apply, retained, proxyPassword, cpuLimit, proxyPort, proxyHost, ...rest } = form
+  const { memoryGb, scope, clearProxyPassword, apply, retained, proxyPassword, cpuLimit, proxyPort, proxyHost, userIds, ...rest } = form
   const direct = form.proxyType === 'direct'
   return {
     ...rest,
@@ -123,6 +143,7 @@ function payload(): DesktopWriteRequest {
     proxyPort: direct ? undefined : proxyPort ?? undefined,
     // 不修改时不传，后端保持原密码
     proxyPassword: clearProxyPassword ? '' : proxyPassword || undefined,
+    userIds: usersChanged.value ? userIds.map(Number) : undefined,
     ...(editing.value ? {} : { start: apply, retained: retained || undefined }),
   }
 }
@@ -169,6 +190,9 @@ async function submit() {
       <Field label="桌面名称" required span :error="errors.name">
         <TextInput v-model="form.name" placeholder="如：设计组 01" :maxlength="50" :invalid="!!errors.name" />
       </Field>
+      <Field v-if="assignable" label="使用人" group span :hint="usersHint">
+        <Select v-model:selected="form.userIds" :options="userOptions" placeholder="暂不分配" filterable clearable empty-text="没有可以分配的账号" />
+      </Field>
       <Field v-if="!editing && options?.retained.length" label="数据" group span hint="删除桌面时选择保留的登录状态和文件，可以接着使用">
         <Select v-model="form.retained" :options="dataOptions" />
       </Field>
@@ -191,7 +215,7 @@ async function submit() {
         <Select v-model="form.timezone" :options="zones" filterable :invalid="!!errors.timezone" />
       </Field>
       <Field label="备注" span>
-        <TextInput v-model="form.remark" multiline :rows="2" :maxlength="500" placeholder="用途、使用人等" />
+        <TextInput v-model="form.remark" multiline :rows="2" :maxlength="500" placeholder="只有管理员能看到" />
       </Field>
     </template>
 

@@ -61,6 +61,14 @@ export interface RuntimeSnapshot {
   at: string
 }
 
+/** 桌面的使用人；active 为 false 表示账号已停用 */
+export interface DesktopUser {
+  userId: number
+  nickname: string | null
+  username: string
+  active: boolean
+}
+
 export interface DesktopRow {
   id: number
   /** 随机标识，备份据此认出来源桌面 */
@@ -98,6 +106,7 @@ export interface DesktopRow {
   createBy: string
   createTime: string
   updateTime: string
+  users: DesktopUser[]
   runtime: RuntimeView | null
 }
 
@@ -124,6 +133,8 @@ export interface DesktopWriteRequest {
   hostAccess?: boolean
   microphone?: boolean
   webcam?: boolean
+  /** 使用人，整体替换；不传表示不变 */
+  userIds?: number[]
   /** 继续使用已删除桌面保留下来的数据（仅新增） */
   retained?: number
   start?: boolean
@@ -134,6 +145,8 @@ export interface DesktopOptions {
   image: { name: string; available: boolean }
   /** 删除桌面时保留、可以继续使用的数据；id 为原来的桌面 */
   retained: Array<{ id: number; name: string; volume: string }>
+  /** 可以分配的账号；没有分配权限时为空 */
+  users: Array<{ id: number; nickname: string | null; username: string }> | null
   defaults: {
     hostname: string
     timezone: string
@@ -185,7 +198,31 @@ export interface DesktopBackup {
 export type RemoveScope = 'RECORD' | 'CONTAINER' | 'DATA'
 export type DesktopAction = 'start' | 'stop' | 'restart'
 
+/** 使用人看到的桌面，不含代理、镜像和原始错误 */
+export interface MyDesktop {
+  id: number
+  name: string
+  status: DesktopStatus
+  /** 正在执行的步骤 */
+  step: string | null
+  /** 需要使用人知道的问题 */
+  problem: string | null
+  startedAt: string | null
+  /** 重启后会应用管理员改过的设置 */
+  pendingRestart: boolean
+  endpoint: DesktopEndpoint | null
+  usage: { cpuPercent: number; memoryBytes: number; memoryLimitBytes: number } | null
+}
+
+export interface MyDesktopSnapshot {
+  /** false 表示后台暂时连不上 Docker */
+  available: boolean
+  desktops: MyDesktop[]
+  at: string
+}
+
 const BASE = '/desktop/instances'
+const MINE = '/my/desktops'
 
 export const desktopApi = {
   ...crudPage<DesktopRow, DesktopWriteRequest>(httpClient, BASE),
@@ -207,4 +244,12 @@ export const desktopApi = {
   notice: () => httpClient.get<{ defaultPassword: boolean }>('/desktop/notice'),
   candidates: () => httpClient.get<AdoptionCandidate[]>('/desktop/adoption'),
   adopt: (project: string, name: string) => httpClient.post<{ id: number; notes: string[] }>('/desktop/adoption', { project, name }),
+}
+
+/** 「我的桌面」：只能操作分配给自己的桌面，不需要权限码 */
+export const myDesktopApi = {
+  operate: (id: number, action: DesktopAction) => httpClient.post<void>(`${MINE}/${id}/${action}`),
+  connection: (id: number) => httpClient.post<DesktopConnection>(`${MINE}/${id}/connection`),
+  screen: (id: number) => httpClient.download(`${MINE}/${id}/screen`),
+  stream: (signal: AbortSignal) => httpClient.open(`${MINE}/stream`, signal),
 }

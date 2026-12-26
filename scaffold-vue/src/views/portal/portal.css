@@ -1,0 +1,118 @@
+/* 门户首页与「我的桌面」。颜色、圆角、阴影只引用 styles/tokens.css 中的令牌；
+   首屏沿用登录页的深色画布（canvas-grid、canvas-glow），两种外观下都是深色。 */
+
+.portal-brand { display: inline-flex; align-items: center; gap: 11px; }
+
+/* ── 首屏 ── */
+.portal { min-height: 100dvh; padding: 14px 14px 0; background: var(--stage); font-size: 15px; line-height: 1.7; }
+.portal:not(.is-entrance-ready) .reveal { opacity: 0; }
+.portal-hero { position: relative; isolation: isolate; display: flex; flex-direction: column; min-height: min(calc(100dvh - 28px), 820px); overflow: hidden; border-radius: 30px; color: #f2f5f4; background: #0f1214; }
+.portal-nav { display: flex; align-items: center; gap: 28px; padding: 22px 32px; }
+.portal-nav .brand-name { font-size: 17px; }
+.portal-nav .brand-mark { background: rgba(255, 255, 255, .08); }
+.portal-nav nav { display: flex; gap: 4px; margin-left: auto; }
+.portal-nav nav a { padding: 7px 12px; border-radius: var(--r-xs); font-size: 14px; color: rgba(255, 255, 255, .7); transition: color .2s ease; }
+.portal-nav nav a:hover { color: #fff; }
+.portal-signin.btn { border-color: rgba(255, 255, 255, .16); color: #fff; background: rgba(255, 255, 255, .1); box-shadow: none; }
+.portal-signin.btn:hover:not(:disabled) { color: #fff; background: rgba(255, 255, 255, .16); box-shadow: none; }
+
+/* 桌面截图从右侧和底部伸出画布，露出左上角的应用图标 */
+.portal-lead { flex: 1; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; gap: clamp(28px, 4vw, 64px); padding: 32px 0 0 clamp(32px, 5vw, 80px); }
+.portal-copy { padding-bottom: 56px; }
+.portal-copy h1 { font-size: clamp(32px, 3.5vw, 54px); font-weight: 760; line-height: 1.16; letter-spacing: -.035em; color: #fff; }
+.portal-copy > p:not(.portal-health) { max-width: 30em; margin-top: 20px; font-size: 16px; line-height: 1.8; color: rgba(255, 255, 255, .68); text-wrap: pretty; }
+.portal-cta { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 30px; }
+.portal-cta .btn { height: 46px; padding: 0 20px; border-radius: var(--r-md); font-size: 15px; }
+.portal-cta .btn-ghost { color: rgba(255, 255, 255, .78); }
+.portal-cta .btn-ghost:hover:not(:disabled) { color: #fff; background: rgba(255, 255, 255, .08); }
+.portal-health { display: flex; align-items: center; gap: 9px; margin-top: 28px; font-size: 13px; color: rgba(255, 255, 255, .56); }
+.portal-health::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--red); }
+.portal-health.is-ok::before { background: var(--lime); }
+.portal-window { align-self: end; width: 132%; margin: 0; overflow: hidden; border: 1px solid rgba(255, 255, 255, .14); border-bottom: 0; border-radius: var(--r-lg) 0 0 0; background: #1a1f22; }
+.portal-window-bar { display: flex; align-items: flex-end; height: 40px; padding: 0 14px; }
+.portal-tab { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 16px; border-radius: var(--r-xs) var(--r-xs) 0 0; font-size: 12.5px; color: rgba(255, 255, 255, .82); background: rgba(255, 255, 255, .1); }
+.portal-window img { width: 100%; height: auto; }
+
+/* ── 各个版块 ── */
+.portal-section { max-width: 1160px; margin: 0 auto; padding: clamp(64px, 8vw, 104px) 24px 0; scroll-margin-top: 0; }
+.portal-section h2 { margin-bottom: 32px; font-size: clamp(26px, 2.8vw, 36px); font-weight: 740; line-height: 1.2; letter-spacing: -.03em; }
+.portal-section h3 { font-size: 17px; font-weight: 680; line-height: 1.4; letter-spacing: -.012em; }
+.portal-section p { color: var(--ink-muted); text-wrap: pretty; }
+
+.portal-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.portal-apps { grid-column: span 2; display: flex; flex-direction: column; padding: 28px 30px; border-radius: var(--r-xl); color: var(--plate-ink); background: var(--dark-surface); }
+.portal-apps h3 { font-size: 22px; }
+.portal-apps p { max-width: 34em; margin-top: 8px; color: rgba(255, 255, 255, .64); }
+.portal-apps ul { display: flex; flex-wrap: wrap; gap: 8px; margin: auto 0 0; padding: 32px 0 0; list-style: none; }
+.portal-apps li { padding: 7px 14px; border: 1px solid var(--plate-line); border-radius: 999px; font-size: 14px; font-weight: 560; background: rgba(255, 255, 255, .06); }
+.portal-feature { padding: 26px 26px 28px; border-radius: var(--r-xl); }
+.portal-feature .icon { color: var(--blue); }
+.portal-feature h3 { margin-top: 30px; }
+.portal-feature p { margin-top: 6px; font-size: 14px; }
+
+.portal-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; margin: 0; padding: 0; list-style: none; }
+.portal-steps li { padding-top: 18px; border-top: 2px solid var(--ink); }
+.portal-step-head { display: flex; align-items: center; justify-content: space-between; min-height: 28px; margin-bottom: 26px; }
+.portal-step-head > span:first-child { font-size: 28px; font-weight: 740; line-height: 1; letter-spacing: -.03em; }
+.portal-steps p { margin-top: 6px; }
+
+.portal-faq { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 14px 32px; }
+.portal-faq details { border-bottom: 1px solid var(--line-strong); }
+.portal-faq details:first-child { border-top: 1px solid var(--line-strong); }
+.portal-faq summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 17px 2px; font-size: 16px; font-weight: 620; list-style: none; cursor: pointer; }
+.portal-faq summary::-webkit-details-marker { display: none; }
+.portal-faq summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-xs); }
+.portal-faq summary .icon { color: var(--ink-soft); transition: rotate .25s var(--ease-premium); }
+.portal-faq details[open] summary .icon { rotate: 45deg; }
+.portal-faq details p { max-width: 44em; padding: 0 2px 20px; }
+
+.portal-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: 1160px; margin: clamp(64px, 8vw, 104px) auto 0; padding: 22px 24px 32px; border-top: 1px solid var(--line-strong); font-size: 13px; color: var(--ink-soft); }
+.portal-foot a:hover { color: var(--ink); }
+
+/* ── 我的桌面 ── */
+.my { min-height: 100dvh; background: radial-gradient(55% 45% at 92% 0%, var(--ambient-a), transparent 70%), radial-gradient(45% 40% at 10% 100%, var(--ambient-b), transparent 70%), var(--canvas); }
+.my-nav { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; height: var(--topbar-h); padding: 0 max(20px, calc((100% - 1160px) / 2)); border-bottom: 1px solid var(--line); }
+.my-nav .spacer { flex: 1; }
+.my-main { max-width: 1200px; margin: 0 auto; padding: 34px 20px 56px; }
+.my-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; margin-bottom: 22px; }
+.my-help { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: var(--r-xs); font-size: 13px; color: var(--ink-soft); }
+.my-help:hover { color: var(--ink); background: var(--hover-bg); }
+.my-empty { padding: 56px 16px; }
+.my-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 18px; }
+.my-card { display: flex; flex-direction: column; min-width: 0; overflow: hidden; border-radius: var(--r-xl); }
+.my-body { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 20px; }
+.my-body h2 { overflow: hidden; font-size: 18px; font-weight: 700; letter-spacing: -.02em; text-overflow: ellipsis; white-space: nowrap; }
+.my-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 4px; }
+/* 只有一台时不必缩成小卡片：画面放大，操作放在右侧 */
+@media (min-width: 900px) {
+  .my-grid.is-single { grid-template-columns: minmax(0, 1fr); }
+  .is-single .my-card { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr); }
+  .is-single .my-body { padding: 26px 26px 24px; }
+  .is-single .my-body h2 { font-size: 22px; white-space: normal; }
+}
+
+@media (max-width: 960px) {
+  .portal-lead { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 24px 0 0 24px; }
+  .portal-copy { padding: 24px 24px 44px 0; }
+  .portal-window { width: 112%; }
+  .portal-features, .portal-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .portal-faq { grid-template-columns: minmax(0, 1fr); }
+  .portal-faq h2 { margin-bottom: 8px; }
+}
+@media (max-width: 640px) {
+  .portal { padding: 0; }
+  .portal-hero { border-radius: 0 0 26px 26px; }
+  .portal-nav { padding: 16px 20px; }
+  .portal-nav nav { display: none; }
+  .portal-signin { margin-left: auto; }
+  .portal-lead { padding-left: 20px; }
+  .portal-window { width: 170%; }
+  .portal-features, .portal-steps { grid-template-columns: minmax(0, 1fr); }
+  .portal-apps { grid-column: auto; }
+  .portal-section { padding-inline: 20px; }
+  .portal-feature h3 { margin-top: 16px; }
+  .my-main { padding-top: 24px; }
+  .my-actions .btn { height: 42px; }
+  .my-actions .btn-primary { flex: 1 1 100%; }
+  .my-nav .user-meta { display: none; }
+}

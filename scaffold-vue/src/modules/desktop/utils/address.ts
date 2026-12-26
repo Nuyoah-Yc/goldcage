@@ -10,9 +10,8 @@ export interface DesktopEndpoint {
 
 export interface DesktopAddress {
   url: string
-  /** 当前设备能否直接打开；不能时 reason 说明原因 */
+  /** 当前设备能否直接打开；不能时说明桌面只允许在本机打开 */
   reachable: boolean
-  reason?: string
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
@@ -24,7 +23,7 @@ export function desktopAddress(endpoint: DesktopEndpoint, hostname: string): Des
   const local = `http://127.0.0.1:${endpoint.localPort}${endpoint.path}`
   if (isLoopback(hostname)) return { url: local, reachable: true }
   if (!endpoint.lanPort) {
-    return { url: local, reachable: false, reason: '这台桌面目前只能在它所在的电脑上打开。请在编辑中把「谁可以打开」设为局域网，保存并重启桌面' }
+    return { url: local, reachable: false }
   }
   return { url: `https://${hostname}:${endpoint.lanPort}${endpoint.path}`, reachable: true }
 }

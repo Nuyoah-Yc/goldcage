@@ -138,6 +138,8 @@
   transform-style: preserve-3d;
   will-change: transform;
 }
+.login-back { position: absolute; top: 24px; right: 28px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px; border-radius: var(--r-xs); font-size: 13px; color: var(--ink-soft); }
+.login-back:hover { color: var(--ink); background: var(--hover-bg); }
 .login-card-inner { position: relative; z-index: 1; padding: 32px 32px 30px; }
 .login-card-title { margin-top: 8px; font-size: 26px; font-weight: 740; letter-spacing: -.03em; }
 .login-card-sub { margin-top: 4px; font-size: 13px; color: var(--ink-soft); }

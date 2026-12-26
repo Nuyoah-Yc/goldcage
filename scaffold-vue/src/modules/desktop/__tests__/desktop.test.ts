@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createSseParser } from '../utils/sse.ts'
 import { desktopAddress, withLogin } from '../utils/address.ts'
-import { allowedActions, formatUptime, pushSample, readableLogs, sparkPath, STATUS } from '../utils/format.ts'
+import { allowedActions, formatUptime, myActions, pushSample, readableLogs, sparkPath, STATUS } from '../utils/format.ts'
 
 test('sse parser joins chunks, skips heartbeats and keeps partial events', () => {
   const feed = createSseParser()
@@ -16,11 +16,10 @@ test('desktop address follows where the console is opened from', () => {
   const lan = { path: '/0123456789ab/', localPort: 5444, lanPort: 5443 }
   assert.deepEqual(desktopAddress(lan, 'localhost'), { url: 'http://127.0.0.1:5444/0123456789ab/', reachable: true })
   assert.deepEqual(desktopAddress(lan, '192.168.1.5'), { url: 'https://192.168.1.5:5443/0123456789ab/', reachable: true })
-  // 仅本机的桌面，以及没有 HTTPS 端口的旧桌面，从其他设备打不开，要说明原因而不是给出 HTTP 地址
+  // 仅本机的桌面，以及没有 HTTPS 端口的旧桌面，从其他设备打不开，不能给出一个会黑屏的 HTTP 地址
   const local = { ...lan, lanPort: null }
   assert.equal(desktopAddress(local, '127.0.0.1').reachable, true)
   assert.equal(desktopAddress(local, '192.168.1.5').reachable, false)
-  assert.match(desktopAddress(local, '192.168.1.5').reason!, /局域网/)
   // 还没有重建的旧桌面仍用自己的端口
   assert.equal(desktopAddress({ path: '/', localPort: 3000, lanPort: 3001 }, '192.168.1.5').url, 'https://192.168.1.5:3001/')
 })
@@ -40,6 +39,13 @@ test('actions match the current status', () => {
   assert.deepEqual(allowedActions('restoring'), { open: false, start: false, stop: false, restart: false, remove: false, archive: false })
   assert.equal(allowedActions('unknown').archive, false)
   assert.equal(Object.keys(STATUS).length, 10)
+})
+
+test('people who only use a desktop cannot stop a backup', () => {
+  assert.deepEqual(myActions('running'), { open: true, start: false, stop: true, restart: true })
+  assert.deepEqual(myActions('backing_up'), { open: false, start: false, stop: false, restart: false })
+  assert.equal(myActions('starting').stop, true)
+  assert.equal(myActions('stopped').start, true)
 })
 
 test('uptime keeps two units', () => {

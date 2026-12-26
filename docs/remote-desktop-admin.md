@@ -24,6 +24,29 @@
 - 桌面备份默认存在项目目录的 `backups` 文件夹。换位置时，设置环境变量 `ADMIN_BACKUP_DIR`（绝对路径）再启动。
 - 数据在 `goldcage-admin_postgres-data` 和 `goldcage-admin_backend-data` 两个数据卷里。桌面的登录密码、代理密码和钥匙环口令以明文存在数据库中，请像保护 `.env` 一样保护数据库和它的备份。
 
+## 门户和「我的桌面」
+
+打开后台的网址，看到的是门户首页，介绍桌面怎么用。登录后，有后台菜单的账号进入后台，其他账号进入「我的桌面」。
+
+| 页面 | 地址 | 谁能看到 |
+| --- | --- | --- |
+| 门户首页 | `/`，已登录时用 `/portal` | 所有人，不需要登录 |
+| 我的桌面 | `/my` | 登录后都能打开，只显示分配给自己的桌面 |
+| 管理后台 | 各个菜单的地址 | 角色有相应菜单的账号 |
+
+把桌面交给别人用：
+
+1. 在「用户管理」新增用户，角色选「桌面用户」。这个角色没有任何后台菜单。
+2. 在「远程桌面管理」编辑桌面，把对方加为「使用人」。一台桌面可以有多个使用人，他们看到的是同一个画面。
+3. 对方要从其他设备打开时，把「谁可以打开」设为局域网。
+4. 把后台的网址、账号和初始密码告诉对方。
+
+使用人可以打开、启动、停止和重启自己的桌面，查看画面和 CPU、内存占用，不需要给角色授权。不能新建、删除、修改配置或备份，也看不到代理、备注和原始错误。桌面正在备份时，使用人不能停止它。
+
+- **移除使用人**后，对方立即看不到这台桌面。同时会换掉桌面的登录密码，因为对方可能记下了旧密码。新密码在重启后生效，重启前拿着旧密码的人仍能打开，所以请尽快重启。
+- **停用或删除账号**只会让对方无法登录后台，不会更换桌面密码。要彻底收回，请先移除使用人，再重启桌面。
+- 管理员自己的「我的桌面」也只显示分配给自己的桌面，从右上角头像进入。
+
 ## 打开桌面的地址
 
 桌面自己不占用端口，都由 `entry` 服务统一转发，用路径里的桌面标识区分。点「打开桌面」会自动使用正确的地址：
@@ -134,6 +157,9 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | `desktop:instance:log` | 查看容器日志 |
 | `desktop:instance:adopt` | 接入已有桌面 |
 | `desktop:instance:backup` | 备份、恢复和删除备份 |
+| `desktop:instance:assign` | 分配使用人，只能选数据范围内的账号 |
+
+「我的桌面」不使用权限码，只看桌面有没有分配给当前账号。
 
 除超级管理员外，任何人都不能授予自己没有的权限：编辑角色、给用户分配角色、调整部门和重置密码都按此检查。权限标识只能由超级管理员修改。
 
@@ -162,6 +188,17 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | `GET /runtime`、`GET /runtime/stream` | 当前状态，以及持续推送（SSE） |
 | `GET /adoption`、`POST /adoption` | 可接入的桌面，执行接入 |
 
+新增和修改桌面时，`userIds` 是使用人的用户主键，整体替换，不传表示不变。
+
+「我的桌面」的前缀是 `/api/my/desktops`，登录即可访问，只能操作分配给自己的桌面。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /`、`GET /stream` | 自己的桌面和状态，以及持续推送（SSE） |
+| `POST /{id}/start`、`stop`、`restart` | 启动、停止、重启 |
+| `POST /{id}/connection` | 打开桌面用的登录信息，记入操作日志 |
+| `GET /{id}/screen` | 当前画面缩略图（JPEG） |
+
 桌面镜像、网关镜像，以及新增桌面时的默认代理和内存在「参数配置」中修改，键名以 `desktop.` 开头。两个镜像由全部桌面共用，修改后各桌面会提示重启生效。
 
 ## 代码位置
@@ -176,7 +213,8 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | 备份与恢复 | `service/DesktopBackups.kt` |
 | 实时状态与推送 | `service/DesktopMonitor.kt` |
 | Docker 接口 | `engine/DockerContainerEngine.kt` |
-| 前端页面 | `scaffold-vue/src/modules/desktop` |
-| 测试 | `scaffold-modules/src/test`、`scaffold-admin/src/test/.../DesktopApiTest.kt`（用内存版引擎，不创建真实容器）、`scaffold-vue/src/modules/desktop/__tests__` |
+| 使用人和「我的桌面」 | 表 `desktop_user`，`service/MyDesktopService.kt`，下发的内容在 `domain/MyDesktops.kt` |
+| 前端页面 | `scaffold-vue/src/modules/desktop`，门户和「我的桌面」在 `scaffold-vue/src/views/portal` |
+| 测试 | `scaffold-modules/src/test`、`scaffold-admin/src/test/.../DesktopApiTest.kt` 和 `MyDesktopApiTest.kt`（用内存版引擎，不创建真实容器）、`scaffold-vue/src/modules/desktop/__tests__` |
 
 本机开发时后端连接本机 Docker：Windows 用命名管道，其他系统用 `/var/run/docker.sock`。需要连接别处时设置 `scaffold.desktop.docker-host`。打开桌面需要统一入口，用 `docker compose -f compose.admin.yaml up -d entry` 单独启动。`security/chromium-seccomp.json` 在后端资源目录里有一份副本，单元测试会核对两份是否一致。

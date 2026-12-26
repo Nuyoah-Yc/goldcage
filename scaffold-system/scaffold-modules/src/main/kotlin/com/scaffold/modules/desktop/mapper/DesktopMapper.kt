@@ -3,7 +3,10 @@ package com.scaffold.modules.desktop.mapper
 import com.scaffold.common.domain.OrderBy
 import com.scaffold.framework.datascope.DataScopeCriteria
 import com.scaffold.framework.datascope.DataScopeSql
+import com.scaffold.modules.desktop.domain.AssignedDesktop
 import com.scaffold.modules.desktop.domain.DesktopInstance
+import com.scaffold.modules.desktop.domain.DesktopUser
+import org.apache.ibatis.annotations.Delete
 import org.apache.ibatis.annotations.Insert
 import org.apache.ibatis.annotations.Mapper
 import org.apache.ibatis.annotations.Options
@@ -153,6 +156,51 @@ interface DesktopMapper {
     /** 数据权限范围内的账号（小写）。备份按所属桌面的创建人过滤，桌面删除后仍然适用。 */
     @Select("<script>SELECT lower(cu.username) FROM sys_user cu WHERE cu.deleted = 0 " + DataScopeSql.OWNER + "cu.id" + DataScopeSql.DEPT + "cu.dept_id" + DataScopeSql.END + "</script>")
     fun selectVisibleOwners(@Param("scope") scope: DataScopeCriteria): List<String>
+
+    // ── 使用人 ──
+
+    /** 这些桌面的使用人；已删除的账号不算。 */
+    @Select(
+        """
+        <script>
+        SELECT du.desktop_id, du.user_id, u.nickname, u.username, (u.status = 1) AS active
+        FROM desktop_user du JOIN sys_user u ON u.id = du.user_id AND u.deleted = 0
+        WHERE du.desktop_id IN <foreach collection="ids" item="one" open="(" separator="," close=")">#{one}</foreach>
+        ORDER BY du.create_time, du.user_id
+        </script>
+        """
+    )
+    fun selectUsers(@Param("ids") ids: Collection<Long>): List<DesktopUser>
+
+    /** 分配给该账号的桌面；账号停用后立即为空。 */
+    @Select(
+        """
+        SELECT t.id, t.instance_name AS name
+        FROM desktop_instance t
+        JOIN desktop_user du ON du.desktop_id = t.id
+        JOIN sys_user u ON u.id = du.user_id AND u.deleted = 0 AND u.status = 1
+        WHERE t.deleted = 0 AND lower(u.username) = lower(#{username})
+        ORDER BY t.id
+        """
+    )
+    fun selectAssigned(@Param("username") username: String): List<AssignedDesktop>
+
+    /** 数据权限范围内可以分配的账号。 */
+    @Select(
+        "<script>SELECT cu.id, cu.nickname, cu.username FROM sys_user cu WHERE cu.deleted = 0 AND cu.status = 1 " +
+            DataScopeSql.OWNER + "cu.id" + DataScopeSql.DEPT + "cu.dept_id" + DataScopeSql.END + " ORDER BY cu.id</script>"
+    )
+    fun selectAssignable(@Param("scope") scope: DataScopeCriteria): List<Map<String, Any?>>
+
+    @Insert("INSERT INTO desktop_user (desktop_id, user_id, create_by) VALUES (#{desktopId}, #{userId}, #{operator}) ON CONFLICT DO NOTHING")
+    fun insertUser(@Param("desktopId") desktopId: Long, @Param("userId") userId: Long, @Param("operator") operator: String): Int
+
+    @Delete("DELETE FROM desktop_user WHERE desktop_id = #{desktopId} AND user_id = #{userId}")
+    fun deleteUser(@Param("desktopId") desktopId: Long, @Param("userId") userId: Long): Int
+
+    /** 包括已删除账号留下的分配。 */
+    @Select("SELECT user_id FROM desktop_user WHERE desktop_id = #{desktopId}")
+    fun selectUserIds(@Param("desktopId") desktopId: Long): List<Long>
 
     @Update("UPDATE desktop_instance SET deleted = 1, update_by = #{operator} WHERE id = #{id} AND deleted = 0")
     fun softDelete(@Param("id") id: Long, @Param("operator") operator: String): Int

@@ -33,6 +33,16 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 
 private const val MODULE = "远程桌面管理"
 
+internal fun screenshot(image: ByteArray): ResponseEntity<ByteArray> =
+    ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).cacheControl(CacheControl.noStore()).body(image)
+
+internal fun eventStream(emitter: SseEmitter): ResponseEntity<SseEmitter> = ResponseEntity.ok()
+    .contentType(MediaType.TEXT_EVENT_STREAM)
+    .cacheControl(CacheControl.noStore())
+    // nginx 默认会攒够一块再转发，推送需要逐条到达
+    .header("X-Accel-Buffering", "no")
+    .body(emitter)
+
 @RestController
 @RequestMapping("/api/desktop")
 class DesktopController(private val service: DesktopService, private val adoption: DesktopAdoption) {
@@ -152,8 +162,7 @@ class DesktopController(private val service: DesktopService, private val adoptio
 
     @GetMapping("/instances/{id}/screen")
     @RequiresPermission("desktop:instance:screen")
-    fun screen(@PathVariable id: Long): ResponseEntity<ByteArray> =
-        ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).cacheControl(CacheControl.noStore()).body(service.screen(id))
+    fun screen(@PathVariable id: Long): ResponseEntity<ByteArray> = screenshot(service.screen(id))
 
     @GetMapping("/runtime")
     @RequiresPermission("desktop:instance:list")
@@ -162,12 +171,7 @@ class DesktopController(private val service: DesktopService, private val adoptio
     /** 实时状态推送（SSE）：容器状态一有变化立即推送，平时约每两秒一次。 */
     @GetMapping("/runtime/stream")
     @RequiresPermission("desktop:instance:list")
-    fun stream(): ResponseEntity<SseEmitter> = ResponseEntity.ok()
-        .contentType(MediaType.TEXT_EVENT_STREAM)
-        .cacheControl(CacheControl.noStore())
-        // nginx 默认会攒够一块再转发，推送需要逐条到达
-        .header("X-Accel-Buffering", "no")
-        .body(service.stream())
+    fun stream(): ResponseEntity<SseEmitter> = eventStream(service.stream())
 
     @GetMapping("/notice")
     @RequiresPermission("desktop:instance:list")

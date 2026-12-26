@@ -90,10 +90,10 @@ async function playSuccess() {
 }
 
 const CAPABILITIES = [
-  { icon: 'role', title: '角色与按钮权限', desc: '菜单、按钮两级授权，前后端同一套权限码' },
-  { icon: 'layers', title: '数据权限', desc: '全部 / 本部门及下级 / 本部门 / 本人' },
-  { icon: 'log', title: '操作审计', desc: '登录日志与操作日志自动记录' },
-  { icon: 'dict', title: '字典与参数', desc: '下拉选项与系统参数在线维护' },
+  { icon: 'globe', title: '浏览器就能用', desc: '换一台设备，也能接着用' },
+  { icon: 'activity', title: '关掉网页不中断', desc: '程序在桌面里继续运行' },
+  { icon: 'shield', title: '与你的电脑隔开', desc: '里面的程序读不到你的文件' },
+  { icon: 'database', title: '文件留在桌面里', desc: '重启之后，文件和登录状态都还在' },
 ]
 
 async function refreshCaptcha() {
@@ -206,22 +206,21 @@ onBeforeUnmount(() => {
       <div class="canvas-grid" aria-hidden="true" />
       <div class="canvas-glow" aria-hidden="true" />
       <NeuralNet :burst-key="netBurst" />
-      <div class="login-brand">
+      <RouterLink to="/portal" class="login-brand" aria-label="返回门户首页">
         <span class="brand-mark"><span class="brand-dot" /></span>
         <div>
           <div class="brand-name">{{ APP.name }}</div>
-          <div class="brand-sub">{{ APP.subtitle }}</div>
+          <div class="brand-sub">{{ APP.tagline }}</div>
         </div>
-      </div>
+      </RouterLink>
 
       <div class="canvas-main">
         <div class="canvas-copy">
-          <span class="eyebrow hero-line">通用后台底座 · {{ APP.version }}</span>
           <h1 class="login-title">
-            <span class="hero-line">统一的后台底座，</span>
-            <span class="hero-line">专注业务本身。</span>
+            <span class="hero-line">登录以后，</span>
+            <span class="hero-line">接着上次的继续。</span>
           </h1>
-          <p class="login-lead hero-line">用户、角色、菜单、部门、字典与审计开箱即用，新业务模块只需关注字段与流程。</p>
+          <p class="login-lead hero-line">关掉网页时，桌面里的程序继续运行，回来就能看到进度。</p>
         </div>
 
         <!-- 实时时钟：秒针对应的刻度点亮，逐秒推进（导 Conduct） -->
@@ -268,7 +267,7 @@ onBeforeUnmount(() => {
         <div class="login-card-inner">
           <span class="eyebrow">账号登录</span>
           <h2 id="login-heading" class="login-card-title">登录</h2>
-          <p class="login-card-sub">使用管理员分配的账号登录系统</p>
+          <p class="login-card-sub">账号由管理员创建，忘记密码请联系管理员</p>
 
           <form class="login-form" novalidate @submit.prevent="submit">
             <Field label="账号" :error="errors.username">
@@ -302,6 +301,7 @@ onBeforeUnmount(() => {
           </form>
         </div>
       </div>
+      <RouterLink to="/portal" class="login-back"><Icon name="chevronLeft" :size="14" />返回首页</RouterLink>
     </section>
   </div>
 </template>

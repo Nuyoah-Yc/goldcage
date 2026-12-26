@@ -8,6 +8,9 @@ import AppShell from '@/components/layout/AppShell.vue'
 import Unavailable from '@/views/Unavailable.vue'
 
 const staticRoutes: RouteRecordRaw[] = [
+  // 门户首页。已登录时 / 直接进入自己的页面，/portal 始终显示门户
+  { path: '/', alias: '/portal', name: 'portal', component: () => import('@/views/portal/Portal.vue'), meta: { public: true } },
+  { path: '/my', name: 'my', component: () => import('@/views/portal/MyDesktops.vue'), meta: { title: '我的桌面' } },
   { path: '/login', name: 'login', component: () => import('@/views/Login.vue'), meta: { public: true, title: '登录' } },
   { path: '/unavailable', name: 'unavailable', component: Unavailable, meta: { public: true, title: '服务暂时不可用' } },
   {
@@ -15,7 +18,6 @@ const staticRoutes: RouteRecordRaw[] = [
     name: 'root',
     component: AppShell,
     children: [
-      { path: 'no-access', name: 'no-access', component: () => import('@/views/NoAccess.vue'), meta: { title: '暂未分配菜单' } },
       { path: ':pathMatch(.*)*', name: 'not-found', component: () => import('@/views/NotFound.vue'), meta: { title: '页面不存在' } },
     ],
   },
@@ -31,9 +33,9 @@ let routeLoad: Promise<boolean> | null = null
 let cancelRouteLoad: (() => void) | null = null
 const removeRoutes: Array<() => void> = []
 
-/** 登录后的落点：有工作台权限去工作台，否则去第一个可见菜单 */
+/** 登录后的落点：有后台菜单的去第一个菜单，其他人去「我的桌面」 */
 export function homePath() {
-  return navGroups.value[0]?.items[0]?.path ?? '/no-access'
+  return navGroups.value[0]?.items[0]?.path ?? '/my'
 }
 
 export function resetRoutes() {
@@ -69,7 +71,7 @@ async function ensureRoutes() {
 }
 
 router.beforeEach(async (to) => {
-  if (to.meta.public) {
+  if (to.meta.public && !(authed.value && to.path === '/')) {
     return authed.value && to.name === 'login' ? { path: '/' } : true
   }
   if (!authed.value) {
@@ -91,6 +93,8 @@ router.beforeEach(async (to) => {
     return to.path === '/' ? { path: homePath(), replace: true } : { path: to.path, query: to.query, hash: to.hash, replace: true }
   }
   if (to.path === '/') return { path: homePath(), replace: true }
+  // 没有任何后台页面的账号不显示空的后台外壳
+  if (to.matched[0]?.name === 'root' && !dynamicRoutes.value.length) return { path: '/my', replace: true }
   return true
 })
 

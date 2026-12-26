@@ -11,10 +11,12 @@ import com.scaffold.common.util.trimToNull
 import com.scaffold.framework.datascope.DataScope
 import com.scaffold.framework.datascope.DataScopeContext
 import com.scaffold.framework.param.ParamReader
+import com.scaffold.framework.security.PermissionResolver
 import com.scaffold.framework.security.currentUsername
 import com.scaffold.modules.desktop.domain.BackupManifest
 import com.scaffold.modules.desktop.domain.DesktopInstance
 import com.scaffold.modules.desktop.domain.DesktopStatus
+import com.scaffold.modules.desktop.domain.DesktopUser
 import com.scaffold.modules.desktop.domain.DesktopWriteRequest
 import com.scaffold.modules.desktop.domain.NetworkCheck
 import com.scaffold.modules.desktop.domain.ProxyType
@@ -55,6 +57,7 @@ class DesktopService(
     private val backups: DesktopBackups,
     private val params: ParamReader,
     private val passwordEncoder: PasswordEncoder,
+    private val permissions: PermissionResolver,
 ) {
 
     // ── 查询 ──
@@ -67,8 +70,14 @@ class DesktopService(
         val filter = ids.takeIf { !status.isNullOrBlank() }
         val total = mapper.count(keyword, filter, scope)
         val rows = mapper.select(keyword, filter, scope, query.orderBy(DEFAULT_ORDER, SORTABLE), query.offset(), query.normalizedPageSize())
-        return PageResult.of(rows.map { it + ("runtime" to runtime[numberAsLong(it["id"])]) }, total, query)
+        val users = usersOf(rows)
+        return PageResult.of(
+            rows.map { row -> numberAsLong(row["id"]).let { row + mapOf("runtime" to runtime[it], "users" to users[it].orEmpty()) } }, total, query,
+        )
     }
+
+    private fun usersOf(rows: List<Map<String, Any?>>): Map<Long, List<DesktopUser>> =
+        if (rows.isEmpty()) emptyMap() else mapper.selectUsers(rows.map { numberAsLong(it["id"]) }).groupBy { it.desktopId }
 
     /** 状态不在数据库里，先按实时状态取出 ID；没有符合的桌面时返回 null。 */
     private fun idsWithStatus(runtime: Map<Long, RuntimeView>, status: String?): Set<Long>? {
@@ -84,12 +93,14 @@ class DesktopService(
         val rows = if (ids == null) emptyList() else {
             mapper.select(keyword, ids.takeIf { !status.isNullOrBlank() }, DataScopeContext.current(), query.orderBy(DEFAULT_ORDER, SORTABLE), 0, EXPORT_LIMIT)
         }
+        val users = usersOf(rows)
         return excelOf(
             "远程桌面",
-            listOf("桌面名称", "状态", "主机名", "访问范围", "时区", "内存上限（MB）", "上游代理", "数据卷", "创建人", "创建时间", "备注"),
+            listOf("桌面名称", "状态", "使用人", "主机名", "访问范围", "时区", "内存上限（MB）", "上游代理", "数据卷", "创建人", "创建时间", "备注"),
             rows.map { row ->
                 listOf(
-                    row["name"], (runtime[numberAsLong(row["id"])]?.status ?: DesktopStatus.UNKNOWN).text, row["hostname"],
+                    row["name"], (runtime[numberAsLong(row["id"])]?.status ?: DesktopStatus.UNKNOWN).text,
+                    users[numberAsLong(row["id"])].orEmpty().joinToString("、") { it.nickname ?: it.username }, row["hostname"],
                     if (row["lanAccess"] == true) "局域网" else "仅本机", row["timezone"], row["memoryMb"],
                     if (row["proxyType"] == ProxyType.DIRECT) "直连" else "${row["proxyType"]}://${row["proxyHost"]}:${row["proxyPort"]}",
                     row["dataVolume"], row["createBy"], row["createTime"], row["remark"],
@@ -112,6 +123,8 @@ class DesktopService(
         val image = monitor.desktopImage()
         return mapOf(
             "image" to mapOf("name" to image, "available" to engineCall { monitor.isDesktopImage(engine.image(image)) }),
+            // 没有分配权限时不下发账号名单
+            "users" to if (mayAssign()) mapper.selectAssignable(DataScopeContext.current()) else null,
             "retained" to retained().map { mapOf("id" to it.id, "name" to it.instanceName, "volume" to it.dataVolume) },
             "defaults" to mapOf(
                 "hostname" to DesktopRules.randomHostname(),
@@ -165,7 +178,10 @@ class DesktopService(
         val image = monitor.desktopImage()
         if (!engineCall { monitor.isDesktopImage(engine.image(image)) }) throw BusinessException("本机没有桌面镜像 $image，请先在项目目录执行 docker build -t $image desktop")
         requireUnique(row)
+        val users = request.userIds.orEmpty().toSet()
+        requireAssignable(emptySet(), users)
         mapper.insert(row, currentUsername())
+        users.forEach { mapper.insertUser(row.id, it, currentUsername()) }
         monitor.touch()
         if (request.start == true) operator.start(row)
         return IdResponse(row.id)
@@ -175,12 +191,29 @@ class DesktopService(
     @DataScope
     fun update(id: Long, request: DesktopWriteRequest): Boolean {
         val row = requireVisible(id)
+        val before = mapper.selectUserIds(id).toSet()
+        val users = request.userIds?.toSet() ?: before
+        requireAssignable(before, users)
+        // 被移除的人可能记下了桌面网页的密码，换掉才能真正收回；重启后生效
+        if ((before - users).isNotEmpty()) row.loginPassword = DesktopRules.randomPassword()
         DesktopRules.merge(row, request)
         DesktopRules.validate(row)
         requireUnique(row)
         mapper.updateConfig(row, currentUsername())
+        (before - users).forEach { mapper.deleteUser(id, it) }
+        (users - before).forEach { mapper.insertUser(id, it, currentUsername()) }
         monitor.touch()
         return row.appliedHash != monitor.fingerprint(row)
+    }
+
+    private fun mayAssign(): Boolean = permissions.hasPermission(currentUsername(), PERMISSION_ASSIGN)
+
+    /** 使用人有变化时才校验：只改其他配置不需要分配权限；原有的使用人不在自己的管理范围内也可以保留。 */
+    private fun requireAssignable(before: Set<Long>, after: Set<Long>) {
+        if (before == after) return
+        if (!mayAssign()) throw BusinessException("没有分配使用人的权限")
+        val allowed = mapper.selectAssignable(DataScopeContext.current()).map { numberAsLong(it["id"]) }.toSet()
+        if (!allowed.containsAll(after - before)) throw BusinessException("选择的使用人不存在、已停用，或不在你的管理范围内")
     }
 
     // ── 操作 ──
@@ -255,12 +288,16 @@ class DesktopService(
 
     /** 登录信息只在用户主动打开或查看时返回，不随列表下发。 */
     @DataScope
-    fun connection(id: Long): Map<String, Any?> {
-        val instance = requireVisible(id)
+    fun connection(id: Long): Map<String, Any?> = connectionOf(requireVisible(id))
+
+    /** 改过密码但还没有重启时，正在运行的桌面仍用原来的，所以以容器为准。 */
+    internal fun connectionOf(instance: DesktopInstance): Map<String, Any?> {
+        val containers = engineCall { monitor.containersOf(instance) }
+        val applied = containers.desktop?.env.orEmpty()
         return mapOf(
-            "loginUser" to instance.loginUser,
-            "loginPassword" to instance.loginPassword,
-            "endpoint" to engineCall { entry.endpoint(instance, monitor.containersOf(instance).gateway) },
+            "loginUser" to (applied["CUSTOM_USER"] ?: instance.loginUser),
+            "loginPassword" to (applied["PASSWORD"] ?: instance.loginPassword),
+            "endpoint" to engineCall { entry.endpoint(instance, containers.gateway) },
         )
     }
 
@@ -287,8 +324,10 @@ class DesktopService(
 
     /** 当前画面的缩略图（JPEG）；几秒内重复请求直接用上一张，多人同时查看也只截一次。 */
     @DataScope
-    fun screen(id: Long): ByteArray {
-        val instance = requireVisible(id)
+    fun screen(id: Long): ByteArray = screenOf(requireVisible(id))
+
+    internal fun screenOf(instance: DesktopInstance): ByteArray {
+        val id = instance.id
         return screenLocks.computeIfAbsent(id) { ReentrantLock() }.withLock {
             screens[id]?.takeIf { it.at.isAfter(Instant.now().minus(SCREEN_TTL)) }?.let { return@withLock it.image }
             val image = engineCall {
@@ -332,6 +371,7 @@ class DesktopService(
 
     companion object {
         private val log = LoggerFactory.getLogger(DesktopService::class.java)
+        private const val PERMISSION_ASSIGN = "desktop:instance:assign"
         private const val SCREEN_WIDTH = 720
         private val SCREEN_TTL: Duration = Duration.ofSeconds(3)
         private val SCREEN_KEEP: Duration = Duration.ofMinutes(1)

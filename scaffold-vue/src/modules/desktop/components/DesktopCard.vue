@@ -7,7 +7,7 @@ import { hasPermission } from '@/directives/permission'
 import type { DesktopRow, DesktopStatus, RuntimeView } from '../api'
 import type { UsageHistory } from '../runtime'
 import { isSubmitting, openDesktop, operate } from '../actions'
-import { allowedActions, formatGb, formatRate, formatUptime, STATUS } from '../utils/format'
+import { allowedActions, formatGb, formatRate, formatUptime, STATUS, userNames } from '../utils/format'
 import DesktopScreen from './DesktopScreen.vue'
 import LiveTrace from './LiveTrace.vue'
 import StatusBadge from './StatusBadge.vue'
@@ -53,7 +53,7 @@ const note = computed(() => {
     <div class="desk-body">
       <div class="desk-title">
         <button type="button" class="link-btn desk-name" @click="emit('detail')">{{ row.name }}</button>
-        <span class="desk-meta">{{ row.hostname }}<i />{{ row.lanAccess ? '局域网' : '仅本机' }}</span>
+        <span class="desk-meta">{{ row.hostname }}<i />{{ row.lanAccess ? '局域网' : '仅本机' }}<template v-if="row.users.length"><i /><span class="ellipsis" :title="`使用人：${userNames(row.users)}`">{{ userNames(row.users) }}</span></template></span>
       </div>
 
       <p v-if="note" :class="['desk-note', `is-${note.tone}`]" :title="note.text" role="status">
