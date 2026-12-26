@@ -13,6 +13,9 @@ export const pattern = (regexp: RegExp, message: string): Rule =>
 export const maxLength = (max: number, message?: string): Rule =>
   value => (isEmpty(value) || String(value).length <= max ? undefined : message ?? `不能超过 ${max} 个字符`)
 
+export const range = (min: number, max: number, message: string): Rule =>
+  value => (isEmpty(value) || (Number(value) >= min && Number(value) <= max) ? undefined : message)
+
 export const phone = pattern(/^[\d-]{7,20}$/, '手机号格式不正确')
 export const email = pattern(/^\S+@\S+\.\S+$/, '邮箱格式不正确')
 

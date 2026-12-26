@@ -12,6 +12,9 @@ scaffold:
     recover-delay: 0s
     recover-interval: 200ms
     backup-dir: target/test-backups
+  alert:
+    # 不自动巡检，由测试逐次调用
+    interval: 0s
   jwt:
     # 只用于测试签名，不需要在本机设置 JWT_SECRET
     secret: integration-test-only-secret-0123456789

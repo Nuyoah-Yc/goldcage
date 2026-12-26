@@ -313,6 +313,10 @@ class DesktopOperator(
         return "桌面暂时无法上网$upstream"
     }
 
+    /** 重新检测能否上网并更新页面上的提醒；返回提醒内容，能上网时为 null。 */
+    fun refreshNetwork(instance: DesktopInstance): String? =
+        proxyWarning(instance, monitor.containersOf(instance)).also { monitor.warn(instance.id, it) }
+
     /** 从桌面内访问一个固定的公网地址，检验网关、上游代理和 DNS 整条链路。 */
     fun checkNetwork(containers: DesktopContainers): NetworkCheck {
         val desktop = containers.desktop?.takeIf { it.running } ?: throw EngineException("桌面没有在运行")

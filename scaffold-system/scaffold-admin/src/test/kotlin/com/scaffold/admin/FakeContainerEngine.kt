@@ -69,6 +69,10 @@ class FakeContainerEngine : ContainerEngine {
     @Volatile
     var loginStatus = "401"
 
+    /** 从桌面里访问公网的结果；断网时 curl 给出 000。 */
+    @Volatile
+    var networkStatus = "204 0.120"
+
     fun reset() {
         containers.clear()
         specs.clear()
@@ -85,6 +89,7 @@ class FakeContainerEngine : ContainerEngine {
         createFailure = null
         available = true
         loginStatus = "401"
+        networkStatus = "204 0.120"
     }
 
     /** 直接放入一个容器，用来模拟由启动脚本创建的桌面。 */
@@ -199,7 +204,7 @@ class FakeContainerEngine : ContainerEngine {
     override fun exec(id: String, command: List<String>, user: String?, timeout: Duration): ExecResult {
         val text = when {
             "http://127.0.0.1:3000/" in command -> loginStatus
-            command.last().startsWith("https://") -> "204 0.120"
+            command.last().startsWith("https://") -> networkStatus
             else -> return ExecResult(0, screenshot(), "")
         }
         return ExecResult(0, text.toByteArray(), "")

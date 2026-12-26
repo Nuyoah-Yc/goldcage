@@ -5,7 +5,7 @@ import { Field, RadioGroup, Segmented, Select, Switch, TextInput, type SelectOpt
 import { FormDialog } from '@/components/business'
 import { pushToast, toastError } from '@/composables/toast'
 import { hasPermission } from '@/directives/permission'
-import { pattern, required, validate, type Rule } from '@/utils/validate'
+import { pattern, range, required, validate, type Rule } from '@/utils/validate'
 import { desktopApi, type DesktopOptions, type DesktopRow, type DesktopWriteRequest, type ProxyType } from '../api'
 
 const props = defineProps<{
@@ -100,11 +100,6 @@ watch(() => props.open, async (open) => {
   }
 })
 
-const range = (min: number, max: number, message: string): Rule => (value) => {
-  if (value === null || value === undefined || value === '') return undefined
-  const number = Number(value)
-  return Number.isFinite(number) && number >= min && number <= max ? undefined : message
-}
 const whenProxied = (rule: Rule): Rule => value => (form.proxyType === 'direct' ? undefined : rule(value))
 
 const TAB_OF: Partial<Record<keyof Form, Tab>> = {

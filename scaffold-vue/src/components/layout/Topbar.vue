@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import Icon from '@/components/Icon.vue'
 import IconButton from '@/components/ui/IconButton.vue'
+import AlertBell from '@/modules/alert/components/AlertBell.vue'
 import UserMenu from './UserMenu.vue'
 
 const emit = defineEmits<{
@@ -31,6 +32,7 @@ const LINKS = [{ label: '我的桌面', icon: 'monitor', to: '/my' }]
       <span class="cmd-text">搜索菜单</span>
       <span class="kbd">{{ isMac ? '⌘' : 'Ctrl' }} K</span>
     </button>
+    <AlertBell />
     <IconButton name="contrast" label="外观设置" @click="emit('account', 'appearance')" />
     <UserMenu :links="LINKS" @action="emit('account', $event)" />
   </header>

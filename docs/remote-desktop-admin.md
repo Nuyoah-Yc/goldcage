@@ -81,6 +81,26 @@
 - Docker 重启后，如果网关起来了而桌面没有，后端启动约 20 秒后会自动恢复。主动停止的桌面不会被拉起。
 - 网关运行中异常退出时，Docker 会自动拉起它，但桌面仍连着失效的旧网络，网页和外网都不通。后端每 30 秒检查一次，连续两次发现后自动重启桌面。
 
+## 故障告警
+
+后台每 30 秒巡检一次，不需要有人开着页面。问题持续约一分半没有好转才告警，自动恢复和正常重启期间的短暂异常不会打扰你。没有恢复的数量显示在右上角的铃铛上，全部记录在「系统监控 → 故障告警」，已恢复的保留 180 天。
+
+| 类型 | 什么时候告警 |
+| --- | --- |
+| 桌面异常 | 桌面或网关退出、没有响应，启动、重启、备份等操作失败，或没有人操作却超过 10 分钟没有就绪。自己停止的桌面不算 |
+| 桌面无法上网 | 从运行中的桌面访问公网失败，多半是上游代理断开。每 5 分钟检测一次，可以在设置里关闭 |
+| 桌面网页打不开 | `entry` 服务没有运行，或没有接通桌面的网络 |
+| 磁盘空间不足 | Docker 数据所在的磁盘或备份所在的磁盘，剩余低于设定值，默认 20 GB |
+| Docker、Redis、数据库连不上 | 数据库断开期间记录写不进去，会先推送，恢复后补一条记录 |
+
+在「故障告警」页面点「告警设置」，可以推送到企业微信、钉钉、飞书的群机器人，或自定义地址。发生和恢复各通知一次，同时出现的合成一条；没有送达的会逐渐拉长间隔重试，约 4 小时后放弃。
+
+- 保存前可以先发送测试消息。钉钉机器人的安全设置选「自定义关键词」时填「告警」。
+- 推送地址相当于往群里发消息的钥匙，保存后不再显示，也不写入操作日志；它以明文存在数据库里，和其他密码一样要保护好数据库。
+- 自定义地址收到的是 JSON：`text` 为文字内容，`alerts` 为每条告警的 `kind`、`title`、`target`、`detail`、`startedAt`、`resolvedAt`。
+- 推送先直接连接，连不上时改走 Docker Desktop 自带的代理。Linux 上需要代理时，设置环境变量 `ALERT_PROXY=主机:端口` 再启动。
+- **后台自己停止、电脑关机或断网时发不出告警**。需要覆盖这种情况时，用另一台设备上的监控工具定期访问 `http://后台地址:5173/api/health`：正常返回 200，数据库或 Redis 连不上时返回 503。
+
 ## 数据存放
 
 每台桌面只有一个 Docker 数据卷，自动创建，不需要设置，也不与宿主机共享文件夹。登录状态、浏览器资料和所有文件都在里面，重建容器不会丢失。桌面里的 `/workspace/code`、`/workspace/Downloads`、`/workspace/Desktop` 和 `/skills` 链接到数据卷的 `workspace` 和 `skills` 目录。
@@ -157,6 +177,8 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | `desktop:instance:log` | 查看容器日志 |
 | `desktop:instance:adopt` | 接入已有桌面 |
 | `desktop:instance:backup` | 备份、恢复和删除备份 |
+| `alert:record:list` | 查看故障告警。关于桌面的只能看到数据范围内的，磁盘等公共问题都能看到 |
+| `alert:setting:edit` | 设置告警推送和阈值 |
 | `desktop:instance:assign` | 分配使用人，只能选数据范围内的账号 |
 
 「我的桌面」不使用权限码，只看桌面有没有分配给当前账号。
@@ -199,6 +221,8 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | `POST /{id}/connection` | 打开桌面用的登录信息，记入操作日志 |
 | `GET /{id}/screen` | 当前画面缩略图（JPEG） |
 
+故障告警的接口前缀是 `/api/alerts`：`GET /` 分页列表，用 `state`（`open` 未恢复、`resolved` 已恢复）、`kind`、`keyword`、`startDate`、`endDate` 筛选；`GET /open` 未恢复的数量和最近几条；`GET /setting`、`PUT /setting` 读取和修改设置，`POST /setting/test` 发送测试消息。
+
 桌面镜像、网关镜像，以及新增桌面时的默认代理和内存在「参数配置」中修改，键名以 `desktop.` 开头。两个镜像由全部桌面共用，修改后各桌面会提示重启生效。
 
 ## 代码位置
@@ -213,6 +237,7 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | 备份与恢复 | `service/DesktopBackups.kt` |
 | 实时状态与推送 | `service/DesktopMonitor.kt` |
 | Docker 接口 | `engine/DockerContainerEngine.kt` |
+| 故障告警 | `scaffold-modules/.../modules/alert`：检查项在 `service/AlertInspector.kt`，发生与恢复的判断在 `service/AlertTracker.kt`，推送在 `service/AlertNotifier.kt`；前端在 `scaffold-vue/src/modules/alert` |
 | 使用人和「我的桌面」 | 表 `desktop_user`，`service/MyDesktopService.kt`，下发的内容在 `domain/MyDesktops.kt` |
 | 前端页面 | `scaffold-vue/src/modules/desktop`，门户和「我的桌面」在 `scaffold-vue/src/views/portal` |
 | 测试 | `scaffold-modules/src/test`、`scaffold-admin/src/test/.../DesktopApiTest.kt` 和 `MyDesktopApiTest.kt`（用内存版引擎，不创建真实容器）、`scaffold-vue/src/modules/desktop/__tests__` |

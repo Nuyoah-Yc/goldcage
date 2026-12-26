@@ -88,6 +88,8 @@ services:
       DESKTOP_ENTRY: ${COMPOSE_PROJECT_NAME}
       DESKTOP_ENTRY_PORT: ${ADMIN_DESKTOP_PORT:-5443}
       DESKTOP_ENTRY_LOCAL_PORT: ${ADMIN_DESKTOP_LOCAL_PORT:-5444}
+      # 推送故障告警时直接连不上，就改走这个 HTTP 代理；默认是 Docker Desktop 自带的，其他系统上会自动跳过
+      ALERT_PROXY: ${ALERT_PROXY:-http.docker.internal:3128}
       # JVM 时区与数据库会话时区保持一致，避免写入时间相差 8 小时
       TZ: Asia/Shanghai
     volumes:

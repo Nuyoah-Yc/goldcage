@@ -422,7 +422,7 @@ class DesktopMonitor(
         private val HEARTBEAT: Duration = Duration.ofSeconds(15)
         private val STREAM_LIFETIME: Duration = Duration.ofMinutes(10)
         private const val MAX_VIEWERS = 200
-        private const val ENTRY_WARNING = "桌面网页入口没有接通，暂时打不开。一般一分钟内自动恢复，否则请检查管理后台的 entry 服务"
+        internal const val ENTRY_WARNING = "桌面网页入口没有接通，暂时打不开。一般一分钟内自动恢复，否则请检查管理后台的 entry 服务"
 
         /**
          * Compose 项目中的网关与桌面。

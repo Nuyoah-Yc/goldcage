@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { email, maxLength, phone, required, validate } from '../validate.ts'
+import { email, maxLength, phone, range, required, validate } from '../validate.ts'
 
 test('validate returns the first failing message per field', () => {
   const errors = validate(
@@ -13,6 +13,12 @@ test('validate returns the first failing message per field', () => {
     },
   )
   assert.deepEqual(errors, { name: '请输入名称', phone: '手机号格式不正确', code: '不能超过 4 个字符' })
+})
+
+test('range accepts both ends and rejects text', () => {
+  const rule = range(0.5, 10, '超出范围')
+  assert.deepEqual([null, '', 0.5, '10', 7].map(rule), Array(5).fill(undefined))
+  assert.deepEqual([0.4, 11, 'abc'].map(rule), Array(3).fill('超出范围'))
 })
 
 test('optional format rules skip empty values', () => {

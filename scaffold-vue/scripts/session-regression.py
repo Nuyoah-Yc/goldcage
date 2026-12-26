@@ -149,7 +149,7 @@ async def main(base_url):
             release_logout.set()
             await page.wait_for_load_state("networkidle")
             assert page.url.endswith("/dashboard"), "旧请求清除了新登录态"
-            assert await page.locator(".nav-item").count() == 12, "管理员菜单不完整"
+            assert await page.locator(".nav-item").count() == 13, "管理员菜单不完整"
             await page.unroute("**/api/health")
             await page.unroute("**/api/auth/logout")
             await sign_out(page)

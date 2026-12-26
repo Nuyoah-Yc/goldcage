@@ -48,6 +48,9 @@ scaffold:
       id: ${DESKTOP_ENTRY:goldcage-admin}
       port: ${DESKTOP_ENTRY_PORT:5443}
       local-port: ${DESKTOP_ENTRY_LOCAL_PORT:5444}
+  alert:
+    # 推送告警时直接连不上，就改走这个 HTTP 代理（主机:端口）；默认是 Docker Desktop 自带的代理，不存在时自动跳过
+    proxy: ${ALERT_PROXY:http.docker.internal:3128}
   jwt:
     secret: "${JWT_SECRET}"
     expires-seconds: 7200
