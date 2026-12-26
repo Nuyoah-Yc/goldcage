@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createSseParser } from '../utils/sse.ts'
-import { desktopAddress, withLogin } from '../utils/address.ts'
+import { desktopAddress, networkAddress, withLogin } from '../utils/address.ts'
 import { allowedActions, formatUptime, myActions, pushSample, readableLogs, sparkPath, STATUS } from '../utils/format.ts'
 
 test('sse parser joins chunks, skips heartbeats and keeps partial events', () => {
@@ -22,6 +22,12 @@ test('desktop address follows where the console is opened from', () => {
   assert.equal(desktopAddress(local, '192.168.1.5').reachable, false)
   // 还没有重建的旧桌面仍用自己的端口
   assert.equal(desktopAddress({ path: '/', localPort: 3000, lanPort: 3001 }, '192.168.1.5').url, 'https://192.168.1.5:3001/')
+})
+
+test('desktop address in the virtual network uses its own https port', () => {
+  const url = networkAddress({ ip: '10.10.20.1', port: 3001, path: '/0123456789ab/' })
+  assert.equal(url, 'https://10.10.20.1:3001/0123456789ab/')
+  assert.equal(withLogin(url, 'desktop', 'secret'), 'https://desktop:secret@10.10.20.1:3001/0123456789ab/')
 })
 
 test('login is embedded in the address without breaking special characters', () => {

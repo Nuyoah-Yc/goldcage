@@ -128,6 +128,7 @@ class FakeContainerEngine : ContainerEngine {
             name == "goldcage-desktop:2" -> LocalImage("sha256:desktop2", desktop)
             name == "nginx:latest" -> LocalImage("sha256:other", emptyMap())
             "sing-box" in name -> LocalImage("sha256:gateway", emptyMap())
+            "zerotier" in name -> LocalImage("sha256:zerotier", emptyMap())
             else -> null
         }
     }
@@ -221,9 +222,18 @@ class FakeContainerEngine : ContainerEngine {
     override fun directoryExists(image: String, path: String): Boolean = false
 
     override fun createHelper(image: String, command: List<String>, mounts: List<MountSpec>, labels: Map<String, String>): String =
-        "helper-${sequence.incrementAndGet()}".also { helpers[it] = mounts }
+        "helper-${sequence.incrementAndGet()}".also {
+            helpers[it] = mounts
+            if ("zerotier-idtool" in command) files["$it:${command.last()}"] = newIdentity()
+        }
 
-    /** 临时容器只有两种用途：清空挂在 /config 的数据卷，或把 /import 下的旧目录合并进 /data。 */
+    /** 格式与 zerotier-idtool generate 的结果一致：设备 ID、类型、公钥、私钥。 */
+    private fun newIdentity(): String {
+        fun hex(length: Int) = String(CharArray(length) { "0123456789abcdef".random() })
+        return "a${hex(9)}:0:${hex(128)}:${hex(128)}\n"
+    }
+
+    /** 操作数据卷的临时容器只有两种用途：清空挂在 /config 的数据卷，或把 /import 下的旧目录合并进 /data。 */
     override fun runHelper(id: String, timeout: Duration): Int {
         val mounts = helpers.getValue(id)
         mounts.singleOrNull { it.target == "/config" }?.let { volumes[it.source] = "" }

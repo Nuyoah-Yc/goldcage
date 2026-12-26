@@ -24,6 +24,7 @@ data class MyDesktop(
     val startedAt: Instant? = null,
     val pendingRestart: Boolean = false,
     val endpoint: DesktopEndpoint? = null,
+    val network: DesktopNetworkView? = null,
     val usage: MyUsage? = null,
 )
 
@@ -55,6 +56,7 @@ fun myDesktop(desktop: AssignedDesktop, view: RuntimeView?): MyDesktop {
         startedAt = view.startedAt,
         pendingRestart = view.status == DesktopStatus.RUNNING && (view.pendingRestart || view.imageOutdated),
         endpoint = view.endpoint,
+        network = view.network,
         usage = view.usage?.let { MyUsage(it.cpuPercent, it.memoryBytes, it.memoryLimitBytes) },
     )
 }

@@ -7,6 +7,7 @@
 # Windows 双击 windows/admin.bat 即可完成以上步骤。
 #
 # 桌面容器由后端直接创建，不属于本编排：停止或更新管理后台不影响正在运行的桌面。
+# 虚拟网络（ZeroTier）只向外连接，不占用宿主机端口，也不影响宿主机上已经安装的 ZeroTier。
 # 对外只有两个端口：管理后台的网页（5173），以及全部桌面共用的入口（HTTPS 5443）。
 # 两者不能合并成一个：同一个端口下的网页能互相读取数据，桌面里的程序就可能拿到后台的登录凭证。
 
@@ -88,6 +89,9 @@ services:
       DESKTOP_ENTRY: ${COMPOSE_PROJECT_NAME}
       DESKTOP_ENTRY_PORT: ${ADMIN_DESKTOP_PORT:-5443}
       DESKTOP_ENTRY_LOCAL_PORT: ${ADMIN_DESKTOP_LOCAL_PORT:-5444}
+      # 虚拟网络服务的接口，以及它首次启动时生成的访问令牌
+      ZEROTIER_URL: http://zerotier:9993
+      ZEROTIER_TOKEN_FILE: /zerotier/authtoken.secret
       # 推送故障告警时直接连不上，就改走这个 HTTP 代理；默认是 Docker Desktop 自带的，其他系统上会自动跳过
       ALERT_PROXY: ${ALERT_PROXY:-http.docker.internal:3128}
       # JVM 时区与数据库会话时区保持一致，避免写入时间相差 8 小时
@@ -96,8 +100,12 @@ services:
       - backend-data:/data
       # 桌面备份存在宿主机上，Docker 重装后仍在。含登录状态，请妥善保管；用 ADMIN_BACKUP_DIR 换到其他位置
       - ${ADMIN_BACKUP_DIR:-./backups}:/backups
+      - zerotier-data:/zerotier:ro
       # 管理桌面容器需要访问 Docker。能登录管理后台并操作桌面的人，等同于能控制宿主机的 Docker。
       - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - default
+      - zerotier
     depends_on:
       postgres:
         condition: service_healthy
@@ -173,7 +181,37 @@ services:
       start_interval: 1s
     restart: unless-stopped
 
+  # 虚拟网络服务：ZeroTier 控制器，决定有哪些网络、哪些设备能加入，由后端通过接口管理。数据不经过它，停止后已经连上的设备不会马上断开。
+  # 控制器从 1.16 起只允许非商业使用，见 https://github.com/zerotier/ZeroTierOne/blob/main/nonfree/LICENSE.md
+  zerotier:
+    # 桌面加入虚拟网络时用同一个镜像，见参数 desktop.image.network
+    image: zyclonite/zerotier:router-1.16.2
+    logging: *logging
+    entrypoint: ["entrypoint.sh", "-U"]
+    # 只提供接口，自己不加入任何网络，不需要额外权限
+    cap_drop:
+      - ALL
+    environment:
+      ZT_OVERRIDE_LOCAL_CONF: "true"
+      # 接口没有映射到宿主机，只有后端在同一个网络里；每次访问还要核对令牌
+      ZT_ALLOW_MANAGEMENT_FROM: 0.0.0.0/0
+    volumes:
+      # 丢失后全部网络都要重建，设备也要重新加入
+      - zerotier-data:/var/lib/zerotier-one
+    networks:
+      - zerotier
+    healthcheck:
+      test: ["CMD", "zerotier-cli", "info"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+      start_interval: 1s
+    restart: unless-stopped
+
 networks:
+  # 只有后端和虚拟网络服务，后者接触不到数据库
+  zerotier:
   entry:
     # Docker 按名称顺序选择默认出口，这个名字要排在桌面网络 goldcage-* 前面，新增桌面时入口的出口才不会切换
     name: desktop-entry-${COMPOSE_PROJECT_NAME}
@@ -181,4 +219,5 @@ networks:
 volumes:
   postgres-data:
   backend-data:
+  zerotier-data:
   entry-certs:

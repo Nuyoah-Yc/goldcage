@@ -28,6 +28,9 @@ export function desktopAddress(endpoint: DesktopEndpoint, hostname: string): Des
   return { url: `https://${hostname}:${endpoint.lanPort}${endpoint.path}`, reachable: true }
 }
 
+/** 从虚拟网络打开的地址，直接连到桌面自己的 HTTPS 端口，不经过统一入口。 */
+export const networkAddress = (network: { ip: string; port: number; path: string }) => `https://${network.ip}:${network.port}${network.path}`
+
 /** 把登录信息写进地址，浏览器会直接完成登录，不再弹出账号密码框；地址栏里不会显示它们。 */
 export function withLogin(url: string, user: string, password: string) {
   const target = new URL(url)

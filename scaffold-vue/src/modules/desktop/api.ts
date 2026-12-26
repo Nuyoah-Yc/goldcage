@@ -27,6 +27,17 @@ export interface UsageView {
   at: string
 }
 
+/** 桌面在虚拟网络里的地址；加入同一个网络的设备，在任何地方都能用它打开 */
+export interface DesktopNetwork {
+  /** 网络 ID，设备用它加入 */
+  id: string
+  ip: string
+  port: number
+  path: string
+  /** off：桌面没有运行；failed：一直连不上，或网络已被删除 */
+  state: 'off' | 'connecting' | 'connected' | 'failed'
+}
+
 export interface RuntimeView {
   id: number
   status: DesktopStatus
@@ -42,6 +53,8 @@ export interface RuntimeView {
   imageOutdated: boolean
   /** 访问地址；连不上 Docker 时为空 */
   endpoint: DesktopEndpoint | null
+  /** 没有加入虚拟网络时为空 */
+  network: DesktopNetwork | null
   gateway: ContainerView | null
   desktop: ContainerView | null
   usage: UsageView | null
@@ -97,6 +110,9 @@ export interface DesktopRow {
   hostAccess: boolean
   microphone: boolean
   webcam: boolean
+  /** 加入的虚拟网络，以及在里面的地址 */
+  networkId: string | null
+  networkIp: string | null
   /** 保存这台桌面全部文件的数据卷 */
   dataVolume: string
   /** 等待合并进数据卷的旧目录，每行一个；重建容器后为空 */
@@ -133,6 +149,8 @@ export interface DesktopWriteRequest {
   hostAccess?: boolean
   microphone?: boolean
   webcam?: boolean
+  /** 加入的虚拟网络，空字符串表示退出；不传表示不变 */
+  networkId?: string
   /** 使用人，整体替换；不传表示不变 */
   userIds?: number[]
   /** 继续使用已删除桌面保留下来的数据（仅新增） */
@@ -147,6 +165,8 @@ export interface DesktopOptions {
   retained: Array<{ id: number; name: string; volume: string }>
   /** 可以分配的账号；没有分配权限时为空 */
   users: Array<{ id: number; nickname: string | null; username: string }> | null
+  /** 可以加入的虚拟网络；为空表示虚拟网络服务不可用 */
+  networks: Array<{ id: string; name: string; subnet: string | null }> | null
   defaults: {
     hostname: string
     timezone: string
@@ -155,6 +175,7 @@ export interface DesktopOptions {
     proxyType: ProxyType
     proxyHost: string | null
     proxyPort: number | null
+    networkId: string | null
   }
 }
 
@@ -211,6 +232,7 @@ export interface MyDesktop {
   /** 重启后会应用管理员改过的设置 */
   pendingRestart: boolean
   endpoint: DesktopEndpoint | null
+  network: DesktopNetwork | null
   usage: { cpuPercent: number; memoryBytes: number; memoryLimitBytes: number } | null
 }
 
@@ -238,7 +260,7 @@ export const desktopApi = {
   removeWith: (id: number, scope: RemoveScope) => httpClient.delete<void>(`${BASE}/${id}?scope=${scope}`),
   connection: (id: number) => httpClient.post<DesktopConnection>(`${BASE}/${id}/connection`),
   checkNetwork: (id: number) => httpClient.post<NetworkCheck>(`${BASE}/${id}/network-check`),
-  logs: (id: number, target: 'desktop' | 'gateway', tail = 300) => httpClient.get<string>(`${BASE}/${id}/logs`, { target, tail }),
+  logs: (id: number, target: 'desktop' | 'gateway' | 'network', tail = 300) => httpClient.get<string>(`${BASE}/${id}/logs`, { target, tail }),
   screen: (id: number) => httpClient.download(`${BASE}/${id}/screen`),
   stream: (signal: AbortSignal) => httpClient.open('/desktop/runtime/stream', signal),
   notice: () => httpClient.get<{ defaultPassword: boolean }>('/desktop/notice'),

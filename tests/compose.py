@@ -134,6 +134,13 @@ class ComposeTests(unittest.TestCase):
         sockets = [name for name, service in services.items()
                    if any(volume["target"] == "/var/run/docker.sock" for volume in service.get("volumes", []))]
         self.assertEqual(sockets, ["backend"])
+        # 虚拟网络服务只有后端能访问，没有额外权限；桌面用同一个镜像，不用另外下载。
+        members = [name for name, service in services.items() if "zerotier" in service.get("networks", {})]
+        self.assertEqual(sorted(members), ["backend", "zerotier"])
+        self.assertEqual(list(services["zerotier"]["networks"]), ["zerotier"])
+        self.assertEqual(services["zerotier"]["cap_drop"], ["ALL"])
+        source = ROOT / "scaffold-system/scaffold-modules/src/main/kotlin/com/scaffold/modules/desktop/service/DesktopNetwork.kt"
+        self.assertIn(f'"{services["zerotier"]["image"]}"', source.read_text(encoding="utf-8"))
         # 备份要落在宿主机目录，不能只存在 Docker 的数据卷里；所有容器的日志都有上限。
         backups = [volume for volume in services["backend"]["volumes"] if volume["target"] == "/backups"]
         self.assertEqual([(volume["type"], Path(volume["source"]).name) for volume in backups], [("bind", "backups")])

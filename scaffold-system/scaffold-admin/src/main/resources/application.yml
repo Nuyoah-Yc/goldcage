@@ -51,6 +51,10 @@ scaffold:
   alert:
     # 推送告警时直接连不上，就改走这个 HTTP 代理（主机:端口）；默认是 Docker Desktop 自带的代理，不存在时自动跳过
     proxy: ${ALERT_PROXY:http.docker.internal:3128}
+  network:
+    # 虚拟网络服务（ZeroTier 控制器），即 compose.admin.yaml 的 zerotier 服务：接口地址，以及它生成的访问令牌文件
+    controller-url: ${ZEROTIER_URL:http://127.0.0.1:9993}
+    token-file: ${ZEROTIER_TOKEN_FILE:}
   jwt:
     secret: "${JWT_SECRET}"
     expires-seconds: 7200

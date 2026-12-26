@@ -53,6 +53,10 @@ class DesktopInstance {
     var desiredRunning: Boolean = false
     var lastError: String? = null
     var createBy: String? = null
+    var networkId: String? = null
+    var networkIp: String? = null
+    var networkMember: String? = null
+    var networkIdentity: String? = null
 
     /** 等待合并进数据卷的旧目录：桌面内路径 → 原来的数据卷名或宿主机目录。 */
     fun imports(): Map<String, String> = importSources.orEmpty().lines().filter { it.isNotBlank() }

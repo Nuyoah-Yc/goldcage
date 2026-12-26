@@ -75,7 +75,7 @@ docker info >/dev/null 2>&1 || fail "请检查 Docker 是否运行及当前用�
 docker compose version >/dev/null 2>&1 || fail "请安装 Docker Compose 插件"
 case "$action" in
   start|rebuild) start "$action" ;;
-  # 保留 entry：打开着的桌面靠它连接
+  # 保留 entry 和 zerotier：打开着的桌面靠它们连接
   stop) compose stop frontend backend redis postgres || fail "停止失败，请查看上面的 Docker 报错"; echo "管理后台已停止，正在运行的桌面不受影响。" ;;
   status) compose ps --all ;;
   logs) compose logs --tail 80 backend ;;

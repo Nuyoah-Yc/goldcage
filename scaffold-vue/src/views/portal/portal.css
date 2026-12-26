@@ -82,6 +82,13 @@
 .my-card { display: flex; flex-direction: column; min-width: 0; overflow: hidden; border-radius: var(--r-xl); }
 .my-body { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 20px; }
 .my-body h2 { overflow: hidden; font-size: 18px; font-weight: 700; letter-spacing: -.02em; text-overflow: ellipsis; white-space: nowrap; }
+.my-network { display: grid; gap: 4px; padding: 11px 14px; border-radius: var(--r-md); background: var(--hover-bg); font-size: 12.5px; color: var(--ink-soft); }
+.my-network p { display: flex; align-items: flex-start; gap: 7px; margin-bottom: 3px; line-height: 1.55; color: var(--ink-muted); }
+.my-network p .icon { flex: none; margin-top: 3px; color: var(--blue); }
+.my-network div { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.my-network div > span { flex: none; width: 46px; }
+.my-network code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); color: var(--ink); user-select: all; }
+.my-network em { flex: none; font-style: normal; }
 .my-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 4px; }
 /* 只有一台时不必缩成小卡片：画面放大，操作放在右侧 */
 @media (min-width: 900px) {

@@ -50,7 +50,7 @@ interface DesktopMapper {
                t.lan_access AS "lanAccess", t.allowed_origins AS "allowedOrigins",
                t.login_user AS "loginUser", t.proxy_type AS "proxyType", t.proxy_host AS "proxyHost", t.proxy_port AS "proxyPort",
                t.proxy_username AS "proxyUsername", (COALESCE(t.proxy_password, '') != '') AS "proxyPasswordSet",
-               t.host_access AS "hostAccess", t.microphone, t.webcam,
+               t.host_access AS "hostAccess", t.microphone, t.webcam, t.network_id AS "networkId", t.network_ip AS "networkIp",
                t.data_volume AS "dataVolume", t.import_sources AS "importSources",
                t.compose_project AS "composeProject", t.create_by AS "createBy",
                to_char(t.create_time, 'YYYY-MM-DD HH24:MI') AS "createTime",
@@ -88,7 +88,7 @@ interface DesktopMapper {
             instance_key, instance_name, remark, hostname, timezone, page_title, scale, memory_mb, cpu_limit,
             lan_access, allowed_origins, login_user, login_password, keyring_password,
             proxy_type, proxy_host, proxy_port, proxy_username, proxy_password, host_access, microphone, webcam,
-            data_volume, import_sources,
+            data_volume, import_sources, network_id, network_ip, network_member, network_identity,
             compose_project, applied_hash, desired_running, create_by, update_by)
         VALUES (
             #{row.instanceKey}, #{row.instanceName}, #{row.remark}, #{row.hostname}, #{row.timezone}, #{row.pageTitle},
@@ -96,7 +96,7 @@ interface DesktopMapper {
             #{row.lanAccess}, #{row.allowedOrigins}, #{row.loginUser}, #{row.loginPassword},
             #{row.keyringPassword}, #{row.proxyType}, #{row.proxyHost}, #{row.proxyPort}, #{row.proxyUsername}, #{row.proxyPassword},
             #{row.hostAccess}, #{row.microphone}, #{row.webcam},
-            #{row.dataVolume}, #{row.importSources},
+            #{row.dataVolume}, #{row.importSources}, #{row.networkId}, #{row.networkIp}, #{row.networkMember}, #{row.networkIdentity},
             #{row.composeProject}, #{row.appliedHash}, #{row.desiredRunning}, #{operator}, #{operator})
         """
     )
@@ -113,7 +113,8 @@ interface DesktopMapper {
             allowed_origins = #{row.allowedOrigins}, login_user = #{row.loginUser}, login_password = #{row.loginPassword},
             proxy_type = #{row.proxyType}, proxy_host = #{row.proxyHost}, proxy_port = #{row.proxyPort},
             proxy_username = #{row.proxyUsername}, proxy_password = #{row.proxyPassword}, host_access = #{row.hostAccess},
-            microphone = #{row.microphone}, webcam = #{row.webcam}, update_by = #{operator}
+            microphone = #{row.microphone}, webcam = #{row.webcam}, network_id = #{row.networkId}, network_ip = #{row.networkIp},
+            network_member = #{row.networkMember}, network_identity = #{row.networkIdentity}, update_by = #{operator}
         WHERE id = #{row.id} AND deleted = 0
         """
     )

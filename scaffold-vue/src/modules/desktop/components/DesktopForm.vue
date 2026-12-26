@@ -33,6 +33,8 @@ const emptyForm = () => ({
   proxyType: 'socks5' as ProxyType, proxyHost: '', proxyPort: null as number | null, proxyUsername: '', proxyPassword: '',
   clearProxyPassword: false, hostAccess: false, microphone: false, webcam: false,
   userIds: [] as Array<string | number>,
+  /** 空字符串表示不加入 */
+  networkId: '',
   /** 继续使用保留的数据，0 表示全新开始 */
   retained: 0,
   /** 新增：保存后启动；编辑运行中的桌面：保存后重启 */
@@ -61,11 +63,25 @@ const userOptions = computed<SelectOption[]>(() => {
     .map(user => ({ label: `${user.nickname || user.username}${user.active ? '' : '（已停用）'}`, value: user.userId, hint: user.username }))
   return [...others, ...listed]
 })
+/* ── 虚拟网络 ── */
+const networkOptions = computed<SelectOption[]>(() => {
+  const listed = (options.value?.networks ?? []).map(item => ({ label: item.name, value: item.id, hint: item.subnet ?? undefined }))
+  const current = props.row?.networkId
+  // 服务不可用或网络已被删除时，也要如实显示现在的设置
+  if (current && options.value && !listed.some(item => item.value === current)) listed.unshift({ label: options.value.networks ? '原来的网络（已不存在）' : '保持现在的网络', value: current, hint: current })
+  return [{ label: '不加入', value: '' }, ...listed]
+})
+const networkHint = computed(() => {
+  if (options.value && !options.value.networks) return '虚拟网络服务不可用，暂时不能加入新的网络'
+  if (options.value && !options.value.networks?.length) return '还没有虚拟网络。在「虚拟网络」菜单里新建后，这里就可以选择'
+  if (!form.networkId) return '加入后，装了 ZeroTier 的设备在任何地方都能打开这台桌面'
+  return `网络里的设备在任何地方都能打开这台桌面，仍然要输入登录密码${editing.value ? '。保存后立即生效，不用重启' : ''}`
+})
 const usersBefore = computed(() => (props.row?.users ?? []).map(user => user.userId))
 const usersChanged = computed(() => form.userIds.length !== usersBefore.value.length || usersBefore.value.some(id => !form.userIds.includes(id)))
 const usersHint = computed(() => {
   if (usersBefore.value.some(id => !form.userIds.includes(id))) return '移除使用人会更换桌面的登录密码，重启桌面后生效，之后对方就打不开了'
-  if (form.userIds.length && form.scope === 'local') return '这台桌面现在只能在本机打开。使用人要从其他设备打开时，请在「访问与网络」里改为局域网'
+  if (form.userIds.length && form.scope === 'local' && !form.networkId) return '这台桌面现在只能在本机打开。使用人要从其他设备打开时，请在「访问与网络」里改为局域网，或者加入虚拟网络'
   return '对方登录后，在「我的桌面」里打开、启动和停止这台桌面，看不到后台菜单'
 })
 const zones = ((Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.('timeZone') ?? ['America/New_York', 'America/Los_Angeles', 'Asia/Shanghai'])
@@ -85,7 +101,7 @@ watch(() => props.open, async (open) => {
       memoryGb: row.memoryMb / 1024, cpuLimit: row.cpuLimit, scope: row.lanAccess ? 'lan' : 'local',
       allowedOrigins: row.allowedOrigins ?? '', loginUser: row.loginUser, proxyType: row.proxyType, proxyHost: row.proxyHost ?? '', proxyPort: row.proxyPort,
       proxyUsername: row.proxyUsername ?? '', hostAccess: row.hostAccess, microphone: row.microphone, webcam: row.webcam,
-      userIds: [...usersBefore.value],
+      userIds: [...usersBefore.value], networkId: row.networkId ?? '',
     })
   }
   try {
@@ -93,8 +109,8 @@ watch(() => props.open, async (open) => {
     if (current !== loadId) return
     options.value = data
     if (row) return
-    const { memoryMb, proxyHost, ...rest } = data.defaults
-    Object.assign(form, rest, { proxyHost: proxyHost ?? '', memoryGb: memoryMb / 1024 })
+    const { memoryMb, proxyHost, networkId, ...rest } = data.defaults
+    Object.assign(form, rest, { proxyHost: proxyHost ?? '', networkId: networkId ?? '', memoryGb: memoryMb / 1024 })
   } catch (error) {
     if (current === loadId) toastError(error, '可选项加载失败')
   }
@@ -217,6 +233,9 @@ async function submit() {
     <template v-else-if="tab === 'network'">
       <Field label="谁可以打开" group span>
         <RadioGroup v-model="form.scope" :options="SCOPES" />
+      </Field>
+      <Field label="虚拟网络" group span :hint="networkHint">
+        <Select v-model="form.networkId" :options="networkOptions" />
       </Field>
       <Field label="上网方式" group span :hint="form.proxyType === 'direct' ? '桌面直接使用本机网络，网站会看到本机的公网 IP。' : '桌面的全部流量都经过这个代理。'">
         <Segmented v-model="form.proxyType" label="代理类型" :options="PROXIES" />

@@ -8,9 +8,9 @@ import { pushToast, toastError } from '@/composables/toast'
 import { copyText } from '@/utils/clipboard'
 import { desktopApi, type ContainerView, type DesktopConnection, type DesktopRow, type DesktopStatus, type NetworkCheck, type RuntimeView } from '../api'
 import type { UsageHistory } from '../runtime'
-import { openDesktop, operate } from '../actions'
-import { desktopAddress } from '../utils/address'
-import { allowedActions, formatGb, formatRate, formatUptime, readableLogs, STATUS, userNames } from '../utils/format'
+import { openDesktop, openOverNetwork, operate } from '../actions'
+import { desktopAddress, networkAddress } from '../utils/address'
+import { allowedActions, formatGb, formatRate, formatUptime, NETWORK_STATE, readableLogs, STATUS, userNames } from '../utils/format'
 import DesktopBackups from './DesktopBackups.vue'
 import DesktopScreen from './DesktopScreen.vue'
 import LiveTrace from './LiveTrace.vue'
@@ -37,6 +37,7 @@ watch(() => props.row, (row, old) => {
   revealed.value = false
   network.value = null
   logs.value = ''
+  target.value = 'desktop'
   if (row) tab.value = 'state'
 })
 
@@ -83,8 +84,13 @@ async function checkNetwork() {
 }
 
 /* ── 日志：打开时每 3 秒刷新，停在底部时自动跟随 ── */
-const LOG_TARGETS = [{ label: '桌面', value: 'desktop' as const }, { label: '网关', value: 'gateway' as const }]
-const target = ref<'desktop' | 'gateway'>('desktop')
+type LogTarget = 'desktop' | 'gateway' | 'network'
+const logTargets = computed(() => [
+  { label: '桌面', value: 'desktop' as LogTarget },
+  { label: '网关', value: 'gateway' as LogTarget },
+  ...(shown.value?.networkId ? [{ label: '虚拟网络', value: 'network' as LogTarget }] : []),
+])
+const target = ref<LogTarget>('desktop')
 const logs = ref('')
 const follow = ref(true)
 const logBox = ref<HTMLElement | null>(null)
@@ -127,6 +133,7 @@ const config = computed(() => {
     { label: '时区', value: row.timezone },
     { label: '内存 / CPU 上限', value: `${row.memoryMb / 1024} GB / ${row.cpuLimit ? `${row.cpuLimit} 核` : '不限制'}` },
     { label: '访问范围', value: row.lanAccess ? '局域网' : '仅本机' },
+    { label: '虚拟网络', value: row.networkId ? `${row.networkIp}\n网络 ID ${row.networkId}` : '没有加入' },
     { label: '上网方式', value: proxyText(row) },
     { label: '访问宿主机', value: row.hostAccess ? '允许' : '已隔离' },
     { label: '显示缩放', value: `${row.scale} 倍` },
@@ -179,6 +186,17 @@ const config = computed(() => {
             </div>
             <div v-if="network?.detail" class="cell-sub">{{ network.detail }}</div>
           </div>
+          <div v-if="runtime?.network" class="kv span-2">
+            <div class="kv-label">虚拟网络</div>
+            <div class="kv-value desk-inline">
+              <span :class="{ 'is-good': runtime.network.state === 'connected', 'is-bad': runtime.network.state === 'failed' }">{{ NETWORK_STATE[runtime.network.state] }}</span>
+              <span class="desk-inline">
+                <Button variant="text" size="sm" icon="copy" @click="copy(networkAddress(runtime.network), '地址')">复制地址</Button>
+                <PermissionButton v-if="can.open && runtime.network.state === 'connected'" perm="desktop:instance:connect" variant="text" size="sm" icon="external" @click="openOverNetwork(shown.id, runtime.network, desktopApi.connection)">打开</PermissionButton>
+              </span>
+            </div>
+            <div class="cell-sub">{{ runtime.network.state === 'failed' ? '请确认网络没有被删除，并且这台电脑能连上 ZeroTier 的服务器。桌面的其他功能不受影响。' : networkAddress(runtime.network) }}</div>
+          </div>
           <div v-if="hasPermission('desktop:instance:connect')" class="kv span-2">
             <div class="kv-label">登录信息</div>
             <div v-if="revealed && connection" class="desk-login">
@@ -202,7 +220,7 @@ const config = computed(() => {
 
       <div v-else class="stack">
         <div class="desk-logbar">
-          <Segmented v-model="target" label="日志来源" :options="LOG_TARGETS" />
+          <Segmented v-model="target" label="日志来源" :options="logTargets" />
           <Switch v-model="follow" label="自动刷新" />
         </div>
         <pre ref="logBox" class="code-block desk-logs" tabindex="0">{{ logs || '暂无日志' }}</pre>

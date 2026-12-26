@@ -6,12 +6,14 @@ import com.scaffold.framework.param.ParamReader
 import com.scaffold.modules.desktop.domain.ContainerView
 import com.scaffold.modules.desktop.domain.DesktopContainers
 import com.scaffold.modules.desktop.domain.DesktopInstance
+import com.scaffold.modules.desktop.domain.DesktopNetworkView
 import com.scaffold.modules.desktop.domain.DesktopStatus
 import com.scaffold.modules.desktop.domain.EngineView
 import com.scaffold.modules.desktop.domain.OperationKind
 import com.scaffold.modules.desktop.domain.RuntimeSnapshot
 import com.scaffold.modules.desktop.domain.RuntimeView
 import com.scaffold.modules.desktop.domain.UsageView
+import com.scaffold.modules.desktop.domain.networkState
 import com.scaffold.modules.desktop.domain.resolveStatus
 import com.scaffold.modules.desktop.engine.ContainerEngine
 import com.scaffold.modules.desktop.engine.ContainerSnapshot
@@ -142,6 +144,7 @@ class DesktopMonitor(
             return DesktopContainers(
                 gateway = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_GATEWAY },
                 desktop = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_DESKTOP },
+                network = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_NETWORK },
             )
         }
         val project = instance.composeProject ?: return DesktopContainers(null, null)
@@ -220,6 +223,7 @@ class DesktopMonitor(
         val desktop = containers.desktop
         val created = containers.complete
         val gateway = containers.gateway
+        val endpoint = entry.endpoint(instance, gateway)
         val unreachable = gateway != null && DesktopEntry.serves(gateway) && specs.networkName(instance) !in reachable
         return RuntimeView(
             id = instance.id,
@@ -230,7 +234,8 @@ class DesktopMonitor(
             startedAt = desktop?.takeIf { it.running }?.startedAt,
             pendingRestart = created && instance.appliedHash != fingerprint,
             imageOutdated = created && desktopImageId != null && desktopImageId != desktop?.imageId,
-            endpoint = entry.endpoint(instance, gateway),
+            endpoint = endpoint,
+            network = instance.networkId?.let { DesktopNetworkView(it, instance.networkIp.orEmpty(), DESKTOP_HTTPS, endpoint.path, networkState(containers.network)) },
             gateway = gateway?.let(::containerView),
             desktop = desktop?.let(::containerView),
             usage = usageOf(instance, containers, cpus),

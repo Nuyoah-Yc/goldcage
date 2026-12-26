@@ -1,5 +1,5 @@
 import { formatSize } from '../../../utils/file.ts'
-import type { DesktopStatus } from '../api.ts'
+import type { DesktopNetwork, DesktopStatus } from '../api.ts'
 
 export interface StatusMeta {
   label: string
@@ -19,6 +19,13 @@ export const STATUS: Record<DesktopStatus, StatusMeta> = {
   stopped: { label: '已停止', tone: 'neutral' },
   not_created: { label: '未创建', tone: 'neutral' },
   unknown: { label: '未知', tone: 'neutral' },
+}
+
+export const NETWORK_STATE: Record<DesktopNetwork['state'], string> = {
+  off: '桌面启动后连接',
+  connecting: '正在连接',
+  connected: '已连接',
+  failed: '没有连上',
 }
 
 /** 各状态下可以执行的操作；启动和备份可以随时打断，恢复中途停下会损坏数据，所以不行。 */

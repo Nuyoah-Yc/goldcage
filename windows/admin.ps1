@@ -18,7 +18,7 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { Fail '未找到 D
 Ensure-Docker
 
 if ($Operation -eq 'stop') {
-    # 保留 entry：打开着的桌面靠它连接
+    # 保留 entry 和 zerotier：打开着的桌面靠它们连接
     docker @Compose stop frontend backend redis postgres
     if ($LASTEXITCODE -ne 0) { Fail '停止管理后台失败，请查看上面的 Docker 报错。' }
     Write-Host '管理后台已停止，正在运行的桌面不受影响。'

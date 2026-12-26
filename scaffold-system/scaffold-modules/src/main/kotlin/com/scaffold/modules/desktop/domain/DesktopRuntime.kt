@@ -32,8 +32,8 @@ enum class OperationKind(val status: DesktopStatus, val text: String) {
     RESTORE(DesktopStatus.RESTORING, "恢复"),
 }
 
-/** 一台桌面的两个容器；尚未创建的为 null。 */
-data class DesktopContainers(val gateway: ContainerSnapshot?, val desktop: ContainerSnapshot?) {
+/** 一台桌面的容器；尚未创建的为 null。[network] 连接虚拟网络，没有它桌面照常使用，所以不算在 [all] 里。 */
+data class DesktopContainers(val gateway: ContainerSnapshot?, val desktop: ContainerSnapshot?, val network: ContainerSnapshot? = null) {
     val all: List<ContainerSnapshot> get() = listOfNotNull(desktop, gateway)
     val complete: Boolean get() = gateway != null && desktop != null
 }
@@ -77,6 +77,34 @@ fun resolveStatus(containers: DesktopContainers): ResolvedStatus {
  */
 data class DesktopEndpoint(val path: String, val localPort: Int, val lanPort: Int?)
 
+/** 桌面连接虚拟网络的情况。 */
+enum class NetworkState(@get:JsonValue val code: String) {
+    /** 桌面没有运行，或者正在准备 */
+    OFF("off"),
+    CONNECTING("connecting"),
+    CONNECTED("connected"),
+
+    /** 一直连不上，或者网络已被删除 */
+    FAILED("failed"),
+}
+
+/**
+ * 桌面在虚拟网络里的地址。已经加入同一个网络的设备，在任何地方都能用它打开桌面。
+ *
+ * @property id 网络 ID，设备用它加入
+ * @property port 桌面网页的 HTTPS 端口
+ */
+data class DesktopNetworkView(val id: String, val ip: String, val port: Int, val path: String, val state: NetworkState)
+
+fun networkState(container: ContainerSnapshot?): NetworkState = when {
+    // 启动后马上退出，正在被 Docker 反复拉起
+    container?.state == "restarting" -> NetworkState.FAILED
+    container == null || !container.running -> NetworkState.OFF
+    container.healthy -> NetworkState.CONNECTED
+    container.health == "unhealthy" -> NetworkState.FAILED
+    else -> NetworkState.CONNECTING
+}
+
 /** 单个容器的摘要，用于详情展示。 */
 data class ContainerView(val name: String, val state: String, val health: String?, val image: String, val startedAt: Instant?)
 
@@ -101,6 +129,7 @@ data class UsageView(
  * @property pendingRestart 配置已修改，重启后才生效
  * @property imageOutdated 镜像已重新构建，重启后才使用新镜像
  * @property endpoint 访问地址；连不上 Docker 时为空
+ * @property network 在虚拟网络里的地址；没有加入时为空
  */
 data class RuntimeView(
     val id: Long,
@@ -112,6 +141,7 @@ data class RuntimeView(
     val pendingRestart: Boolean = false,
     val imageOutdated: Boolean = false,
     val endpoint: DesktopEndpoint? = null,
+    val network: DesktopNetworkView? = null,
     val gateway: ContainerView? = null,
     val desktop: ContainerView? = null,
     val usage: UsageView? = null,

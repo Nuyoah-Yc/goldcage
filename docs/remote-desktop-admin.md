@@ -22,7 +22,7 @@
 - 全部桌面共用一个 HTTPS 端口 5443，见[打开桌面的地址](#打开桌面的地址)。
 - 构建时连不上外网，多半是本机代理软件的虚拟地址段与 Docker 网络冲突。Docker Desktop 用户可以先设置 `BUILD_PROXY=http://http.docker.internal:3128`，`admin.bat` 已默认这样做。国内网络还可以设置 `MAVEN_MIRROR_URL` 和 `NPM_REGISTRY`，写法见 `compose.admin.yaml`。
 - 桌面备份默认存在项目目录的 `backups` 文件夹。换位置时，设置环境变量 `ADMIN_BACKUP_DIR`（绝对路径）再启动。
-- 数据在 `goldcage-admin_postgres-data` 和 `goldcage-admin_backend-data` 两个数据卷里。桌面的登录密码、代理密码和钥匙环口令以明文存在数据库中，请像保护 `.env` 一样保护数据库和它的备份。
+- 数据在 `goldcage-admin_postgres-data` 和 `goldcage-admin_backend-data` 两个数据卷里。桌面的登录密码、代理密码、钥匙环口令和虚拟网络的设备密钥以明文存在数据库中，请像保护 `.env` 一样保护数据库和它的备份。
 
 ## 门户和「我的桌面」
 
@@ -55,12 +55,36 @@
 | --- | --- | --- |
 | 同一网络的其他设备 | `https://局域网IP:5443/桌面标识/` | 访问范围是「局域网」的桌面 |
 | 运行 Docker 的这台电脑 | `http://127.0.0.1:5444/桌面标识/` | 全部桌面 |
+| 任何地方，已加入同一个虚拟网络的设备 | `https://虚拟网络地址:3001/桌面标识/` | 加入了虚拟网络的桌面，见[虚拟网络](#虚拟网络) |
 
 - 防火墙只需要放行 5443。5444 只监听 `127.0.0.1`，其他设备连不上。端口被占用时，设置 `ADMIN_DESKTOP_PORT`、`ADMIN_DESKTOP_LOCAL_PORT` 再启动。
 - 其他设备必须用 HTTPS：浏览器不允许在普通 HTTP 下解码画面，会黑屏并提示 `requires a secure connection (HTTPS)`。证书是自签名的，首次打开时浏览器会提示不安全，确认一次后所有桌面都能用。证书保存在数据卷 `goldcage-admin_entry-certs` 里，更新后不变。
 - 停止或更新管理后台时 `entry` 保持运行，打开着的桌面不会断开。只有更新 `entry` 自己时，网页连接会断开一下，桌面里的程序不受影响。
 - 全部桌面共用一个地址，浏览器会把它们当成同一个网站。如果一台桌面被入侵，它的网页可能影响同一个浏览器里打开的其他桌面。所以不要把互不信任的人用的桌面放在同一套后台里。管理后台使用单独的端口，不受影响。
 - 升级到统一入口之前创建的桌面，在重启之前仍使用原来的端口，重启后改用上面的地址，旧地址失效。
+
+## 虚拟网络
+
+不在同一个局域网时，可以用 [ZeroTier](https://www.zerotier.com/download/) 把自己的电脑、手机和桌面放进同一个虚拟网络，在任何地方直接打开桌面，不需要公网 IP，也不用在路由器上开端口。
+
+1. 在「虚拟网络」里新增一个网络。网段留空会自动选择。
+2. 新增桌面时会默认加入。已有的桌面在编辑时选择，保存后立即生效，不用重启。
+3. 在要使用桌面的设备上安装 ZeroTier，用页面上的网络 ID 加入。
+4. 回到「虚拟网络」刷新，批准这台设备。也可以用「添加设备」提前登记设备 ID，设备一加入就能用。
+5. 在桌面详情或「我的桌面」里，点虚拟网络一栏的「打开」。证书是自签名的，每台桌面首次打开时浏览器会提示不安全。
+
+需要知道的事：
+
+- **能打开后台不等于能打开桌面**。是否能连上，看打开网页的那台设备有没有加入并得到批准，和登录的是哪个账号无关。
+- **已批准的设备能连接桌面监听的全部端口**，不只是网页。网页仍然要输入登录密码；在桌面里自己启动的其他服务要自己设密码。关闭「需要批准」后，任何人只要知道网络 ID 就能加入。
+- **只能从设备连接桌面**。桌面不能反过来连接虚拟网络里的设备，「访问宿主机」打开时也一样。
+- **虚拟网络的流量不经过桌面的上游代理**。ZeroTier 直接使用本机网络，它的服务器和网络里的其他设备能看到本机的公网 IP。桌面里的程序上网仍然全部经过代理。
+- 两端能直接连通时速度取决于各自的带宽；路由器不支持时会经 ZeroTier 的服务器中转，明显变慢。
+- 设备的「在线」表示最近几分钟内联系过虚拟网络服务，关机后不会马上变成离线，服务刚重启时也可能暂时显示离线。
+- 网段创建后不能修改。桌面使用网段前面的固定地址，其他设备从后一半自动分配。
+- 停止后台时虚拟网络服务保持运行。它停止后，已经连上的设备可以继续使用一段时间，但不能加入新设备。
+- 网络和设备保存在数据卷 `goldcage-admin_zerotier-data` 里，不在数据库中。丢失后网络 ID 会全部改变，设备要重新加入。
+- ZeroTier 控制器从 1.16 起只允许非商业使用，用于商业用途前请阅读它的[许可证](https://github.com/zerotier/ZeroTierOne/blob/main/nonfree/LICENSE.md)。
 
 ## 状态说明
 
@@ -148,14 +172,15 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 
 ## 网络与隔离
 
-每台桌面由两个容器组成，使用各自独立的 Docker 网络：
+每台桌面由两个容器组成，加入虚拟网络后再多一个，使用各自独立的 Docker 网络：
 
-- **网关**：sing-box 用 TUN 接管全部流量并转发到上游代理，只有它拥有 `NET_ADMIN`。
+- **网关**：sing-box 用 TUN 接管全部流量并转发到上游代理，拥有 `NET_ADMIN`。
 - **桌面**：共用网关的网络，没有任何额外能力，不挂载 `docker.sock`。
+- **虚拟网络**：运行 ZeroTier，把设备发来的连接转给桌面，拥有 `NET_ADMIN`。它有自己的网络，只转发这一个方向，网关的规则不需要为它放行。它出问题时，桌面的其他功能不受影响。
 
-两个容器各自最多创建 16384 个进程和线程，防止失控的程序拖垮整台宿主机。升级前创建的桌面，下次启动或重启时生效。
+每个容器各自最多创建 16384 个进程和线程，防止失控的程序拖垮整台宿主机。升级前创建的桌面，下次启动或重启时生效。
 
-两个容器都不映射宿主机端口。后端把 `entry` 接入每台桌面的网络来转发网页，桌面之间仍然互不相通；`entry` 不在后台的网络里，接触不到数据库和后端。「仅本机」的桌面在局域网端口上查不到，所以从其他设备打不开。
+这些容器都不映射宿主机端口。后端把 `entry` 接入每台桌面的网络来转发网页，桌面之间仍然互不相通；`entry` 不在后台的网络里，接触不到数据库和后端。「仅本机」的桌面在局域网端口上查不到，所以从其他设备打不开。
 
 「访问宿主机」关闭时，网关加载一组 nftables 规则：除了 sing-box 自己的连接和网页访问的回包，其他流量不能绕过 TUN。同时 sing-box 拒绝访问局域网地址。桌面没有 `NET_ADMIN`，改不了这些规则。
 
@@ -177,9 +202,14 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | `desktop:instance:log` | 查看容器日志 |
 | `desktop:instance:adopt` | 接入已有桌面 |
 | `desktop:instance:backup` | 备份、恢复和删除备份 |
+| `network:virtual:list` | 查看虚拟网络和里面的设备 |
+| `network:virtual:add` / `edit` / `remove` | 新增、编辑、删除网络。还有桌面在使用时不能删除 |
+| `network:virtual:device` | 批准、停用、修改和移除设备 |
 | `alert:record:list` | 查看故障告警。关于桌面的只能看到数据范围内的，磁盘等公共问题都能看到 |
 | `alert:setting:edit` | 设置告警推送和阈值 |
 | `desktop:instance:assign` | 分配使用人，只能选数据范围内的账号 |
+
+虚拟网络不受数据权限限制，有权限的人能看到全部网络和设备。让桌面加入或退出网络，用的是新增和编辑桌面的权限。
 
 「我的桌面」不使用权限码，只看桌面有没有分配给当前账号。
 
@@ -195,14 +225,14 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | --- | --- |
 | `GET /instances` | 分页列表，`keyword`、`status` 筛选；每行的 `runtime` 为实时状态，不含密码 |
 | `GET /instances/export` | 导出 Excel |
-| `GET /instances/options` | 桌面镜像是否已构建、可以继续使用的数据、新增时的默认值 |
+| `GET /instances/options` | 桌面镜像是否已构建、可以继续使用的数据、可以加入的虚拟网络（服务不可用时为空）、新增时的默认值 |
 | `POST /instances` | 新增，`start` 为 true 时立即启动 |
 | `PUT /instances/{id}` | 修改，未传的字段保持原值。返回 `restartRequired`，说明是否要重启才生效 |
 | `DELETE /instances/{id}?scope=` | 删除，`scope` 为 `RECORD`、`CONTAINER`（默认）或 `DATA` |
 | `POST /instances/{id}/start`、`stop`、`restart` | 提交操作后立即返回，进度看实时状态 |
 | `POST /instances/{id}/connection` | 登录信息 |
 | `POST /instances/{id}/network-check` | 从桌面内访问公网，返回是否可用和耗时 |
-| `GET /instances/{id}/logs?target=&tail=` | 日志，`target` 为 `desktop` 或 `gateway` |
+| `GET /instances/{id}/logs?target=&tail=` | 日志，`target` 为 `desktop`、`gateway` 或 `network` |
 | `GET /instances/{id}/screen` | 当前画面缩略图（JPEG） |
 | `POST /instances/{id}/backup` | 备份，`remark` 可选；提交后立即返回 |
 | `POST /instances/{id}/restore` | 用 `backup` 指定的备份覆盖现有数据 |
@@ -210,7 +240,7 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | `GET /runtime`、`GET /runtime/stream` | 当前状态，以及持续推送（SSE） |
 | `GET /adoption`、`POST /adoption` | 可接入的桌面，执行接入 |
 
-新增和修改桌面时，`userIds` 是使用人的用户主键，整体替换，不传表示不变。
+新增和修改桌面时，`userIds` 是使用人的用户主键，整体替换，不传表示不变；`networkId` 是要加入的虚拟网络，空字符串表示退出。
 
 「我的桌面」的前缀是 `/api/my/desktops`，登录即可访问，只能操作分配给自己的桌面。
 
@@ -221,9 +251,19 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | `POST /{id}/connection` | 打开桌面用的登录信息，记入操作日志 |
 | `GET /{id}/screen` | 当前画面缩略图（JPEG） |
 
+虚拟网络的接口前缀是 `/api/networks`，后端再调用 ZeroTier 控制器的接口。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /` | 虚拟网络服务的状态，以及全部网络 |
+| `POST /`、`PUT /{id}`、`DELETE /{id}` | 新增、修改、删除。`approval` 表示新设备是否要批准，`subnet` 只能在新增时指定 |
+| `GET /{id}/devices` | 分页列表，`keyword`、`state`（`pending` 等待批准、`approved` 已批准）筛选 |
+| `PUT /{id}/devices/{deviceId}` | 批准、停用、改名称和固定地址；设备还没有加入过时提前登记 |
+| `DELETE /{id}/devices/{deviceId}` | 移除 |
+
 故障告警的接口前缀是 `/api/alerts`：`GET /` 分页列表，用 `state`（`open` 未恢复、`resolved` 已恢复）、`kind`、`keyword`、`startDate`、`endDate` 筛选；`GET /open` 未恢复的数量和最近几条；`GET /setting`、`PUT /setting` 读取和修改设置，`POST /setting/test` 发送测试消息。
 
-桌面镜像、网关镜像，以及新增桌面时的默认代理和内存在「参数配置」中修改，键名以 `desktop.` 开头。两个镜像由全部桌面共用，修改后各桌面会提示重启生效。
+桌面镜像、网关镜像、虚拟网络镜像，以及新增桌面时的默认代理和内存在「参数配置」中修改，键名以 `desktop.` 开头。镜像由全部桌面共用，修改桌面和网关镜像后各桌面会提示重启生效，虚拟网络镜像会自动更换。
 
 ## 代码位置
 
@@ -234,12 +274,13 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | 配置换算成容器参数 | `service/DesktopSpecs.kt`，环境变量与根目录 `compose.yaml` 对应，两边要同步修改 |
 | 启停流程、自动恢复 | `service/DesktopOperator.kt` |
 | 统一入口 | 转发规则在根目录 `entry`，接入网络和生成地址在 `service/DesktopEntry.kt` |
+| 虚拟网络 | 网络和设备在 `scaffold-modules/.../modules/network`，其中 `service/ZeroTierController.kt` 调用控制器；桌面的加入和退出在 `service/DesktopNetwork.kt`；前端在 `scaffold-vue/src/modules/network` |
 | 备份与恢复 | `service/DesktopBackups.kt` |
 | 实时状态与推送 | `service/DesktopMonitor.kt` |
 | Docker 接口 | `engine/DockerContainerEngine.kt` |
 | 故障告警 | `scaffold-modules/.../modules/alert`：检查项在 `service/AlertInspector.kt`，发生与恢复的判断在 `service/AlertTracker.kt`，推送在 `service/AlertNotifier.kt`；前端在 `scaffold-vue/src/modules/alert` |
 | 使用人和「我的桌面」 | 表 `desktop_user`，`service/MyDesktopService.kt`，下发的内容在 `domain/MyDesktops.kt` |
 | 前端页面 | `scaffold-vue/src/modules/desktop`，门户和「我的桌面」在 `scaffold-vue/src/views/portal` |
-| 测试 | `scaffold-modules/src/test`、`scaffold-admin/src/test/.../DesktopApiTest.kt` 和 `MyDesktopApiTest.kt`（用内存版引擎，不创建真实容器）、`scaffold-vue/src/modules/desktop/__tests__` |
+| 测试 | `scaffold-modules/src/test`、`scaffold-admin/src/test/.../DesktopApiTest.kt` 和 `MyDesktopApiTest.kt`（用内存版引擎，不创建真实容器）、`VirtualNetworkApiTest.kt`（连接真实的 ZeroTier 控制器容器）、`scaffold-vue/src/modules/desktop/__tests__` |
 
-本机开发时后端连接本机 Docker：Windows 用命名管道，其他系统用 `/var/run/docker.sock`。需要连接别处时设置 `scaffold.desktop.docker-host`。打开桌面需要统一入口，用 `docker compose -f compose.admin.yaml up -d entry` 单独启动。`security/chromium-seccomp.json` 在后端资源目录里有一份副本，单元测试会核对两份是否一致。
+本机开发时后端连接本机 Docker：Windows 用命名管道，其他系统用 `/var/run/docker.sock`。需要连接别处时设置 `scaffold.desktop.docker-host`。打开桌面需要统一入口，用 `docker compose -f compose.admin.yaml up -d entry` 单独启动。虚拟网络需要一个 ZeroTier 控制器，用 `ZEROTIER_URL` 和 `ZEROTIER_TOKEN_FILE` 指定它的接口地址和令牌文件；不设置时，「虚拟网络」提示服务不可用，其他功能照常。`security/chromium-seccomp.json` 在后端资源目录里有一份副本，单元测试会核对两份是否一致。
