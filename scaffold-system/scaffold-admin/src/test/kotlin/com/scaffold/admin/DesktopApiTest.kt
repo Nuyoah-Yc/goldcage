@@ -597,6 +597,21 @@ class DesktopApiTest {
         assertThat(listOf(first, second).map { it.get(5, TimeUnit.SECONDS)["status"] }).containsOnly("not_created")
     }
 
+    /** 状态每两秒刷新一次，桌面多时逐台查询会一直占用 Docker。 */
+    @Test
+    fun refreshingDoesNotQueryEveryDesktopSeparately() {
+        val ids = List(3) { create("name" to "第 $it 台") }
+        val keys = ids.map { row(it)["instanceKey"] as String }
+        engine.queries.clear()
+
+        // 新增后的第一次读取一定会刷新
+        create("name" to "再加一台")
+        ids.forEach { assertThat(runtime(it)["status"]).isEqualTo("not_created") }
+
+        assertThat(engine.queries).contains(mapOf("goldcage.desktop.key" to null))
+        assertThat(engine.queries.map { it["goldcage.desktop.key"] }).doesNotContainAnyElementsOf(keys)
+    }
+
     // ── 实时推送 ──
 
     @Test

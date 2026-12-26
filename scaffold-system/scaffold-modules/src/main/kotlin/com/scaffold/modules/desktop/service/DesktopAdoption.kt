@@ -49,7 +49,8 @@ class DesktopAdoption(
     /** 尚未接入的桌面：Compose 项目中同时有网关和桌面，且桌面共用网关的网络。 */
     private fun found(): Map<String, DesktopContainers> = DesktopService.engineCall {
         val adopted = mapper.selectAll().mapNotNull { it.composeProject }.toSet()
-        engine.list(mapOf(DesktopMonitor.COMPOSE_SERVICE to null))
+        // 只查这两种服务：本机其他项目的容器可能很多，逐个读取详情很慢
+        listOf("net", "desktop").flatMap { engine.list(mapOf(DesktopMonitor.COMPOSE_SERVICE to it)) }
             .groupBy { it.labels[DesktopMonitor.COMPOSE_PROJECT].orEmpty() }
             .filterKeys { it.isNotEmpty() && it !in adopted }
             .mapValues { (_, items) -> DesktopMonitor.composeContainers(items) }

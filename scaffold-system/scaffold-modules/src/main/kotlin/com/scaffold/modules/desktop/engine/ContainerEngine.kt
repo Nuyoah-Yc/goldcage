@@ -55,7 +55,7 @@ data class ContainerSnapshot(
 data class PortMapping(val hostIp: String, val hostPort: Int)
 
 /** 本机镜像；[labels] 用来识别是否为桌面镜像。 */
-data class LocalImage(val id: String, val tags: List<String>, val sizeBytes: Long, val createdAt: Instant, val labels: Map<String, String>)
+data class LocalImage(val id: String, val labels: Map<String, String>)
 
 /** 挂载：[source] 为数据卷名或宿主机绝对路径。 */
 data class MountSpec(val source: String, val target: String) {
@@ -117,10 +117,10 @@ interface ContainerEngine {
     /** 列出带有指定标签的容器（含已停止的），值为 null 时只要求标签存在。 */
     fun list(labels: Map<String, String?>): List<ContainerSnapshot>
 
-    /** 本机镜像 ID；没有该镜像时为 null。 */
-    fun imageId(image: String): String?
+    /** 本机镜像；没有该镜像时为 null。 */
+    fun image(name: String): LocalImage?
 
-    fun images(): List<LocalImage>
+    fun imageId(name: String): String? = image(name)?.id
 
     /** 拉取镜像，[onProgress] 接收 0–100 的进度，约每秒调用一次；从中抛出异常可以中止拉取。 */
     fun pull(image: String, onProgress: (Int) -> Unit)
@@ -128,6 +128,7 @@ interface ContainerEngine {
     /** 创建容器并写入 [ContainerSpec.files]，返回容器 ID；不启动。 */
     fun create(spec: ContainerSpec): String
 
+    /** 启动容器，并限制它最多能创建的进程和线程数；已在运行时不报错。 */
     fun start(id: String)
 
     /** 停止容器；已停止或不存在时不报错。 */

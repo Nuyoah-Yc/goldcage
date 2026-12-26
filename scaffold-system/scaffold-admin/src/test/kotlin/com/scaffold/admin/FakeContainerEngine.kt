@@ -60,6 +60,9 @@ class FakeContainerEngine : ContainerEngine {
     @Volatile
     var beforeInfo: () -> Unit = {}
 
+    /** 查询过的容器标签，用来确认不会逐台查询。 */
+    val queries = CopyOnWriteArrayList<Map<String, String?>>()
+
     @Volatile
     var available = true
 
@@ -72,6 +75,7 @@ class FakeContainerEngine : ContainerEngine {
         files.clear()
         networks.clear()
         removedVolumes.clear()
+        queries.clear()
         entry = newEntry()
         volumes.clear()
         helpers.clear()
@@ -107,22 +111,20 @@ class FakeContainerEngine : ContainerEngine {
 
     override fun list(labels: Map<String, String?>): List<ContainerSnapshot> {
         requireAvailable()
+        queries += labels
         return (containers.values + listOfNotNull(entry)).filter { item -> labels.all { (key, value) -> item.labels.containsKey(key) && (value == null || item.labels[key] == value) } }
     }
 
-    override fun imageId(image: String): String? {
-        requireAvailable()
-        return images().firstOrNull { image in it.tags }?.id ?: "sha256:gateway".takeIf { "sing-box" in image }
-    }
-
-    override fun images(): List<LocalImage> {
+    override fun image(name: String): LocalImage? {
         requireAvailable()
         val desktop = mapOf("org.opencontainers.image.title" to "GoldCage")
-        return listOf(
-            LocalImage("sha256:desktop3", listOf("goldcage-desktop:3"), 1000, Instant.parse("2026-12-25T00:00:00Z"), desktop),
-            LocalImage("sha256:desktop2", listOf("goldcage-desktop:2"), 1000, Instant.parse("2026-12-01T00:00:00Z"), desktop),
-            LocalImage("sha256:other", listOf("nginx:latest"), 1000, Instant.parse("2026-12-25T00:00:00Z"), emptyMap()),
-        )
+        return when {
+            name == "goldcage-desktop:3" -> LocalImage("sha256:desktop3", desktop)
+            name == "goldcage-desktop:2" -> LocalImage("sha256:desktop2", desktop)
+            name == "nginx:latest" -> LocalImage("sha256:other", emptyMap())
+            "sing-box" in name -> LocalImage("sha256:gateway", emptyMap())
+            else -> null
+        }
     }
 
     /** 与真实镜像一致：用 Compose 构建的桌面镜像自带项目名和服务名标签，用它创建的容器都会继承。 */

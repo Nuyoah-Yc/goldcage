@@ -173,9 +173,9 @@ class DesktopOperator(
 
         progress(operation, "正在检查镜像")
         val desktopImage = monitor.desktopImage()
-        val desktopImageId = engine.imageId(desktopImage)
+        val localImage = engine.image(desktopImage)
             ?: throw EngineException("本机没有桌面镜像 $desktopImage，请先在项目目录执行 docker build -t $desktopImage desktop")
-        if (!monitor.isDesktopImage(desktopImage)) throw EngineException("$desktopImage 不是本项目构建的桌面镜像，请检查参数 $PARAM_DESKTOP_IMAGE")
+        if (!monitor.isDesktopImage(localImage)) throw EngineException("$desktopImage 不是本项目构建的桌面镜像，请检查参数 $PARAM_DESKTOP_IMAGE")
         val gatewayImage = monitor.gatewayImage()
         if (engine.imageId(gatewayImage) == null) {
             progress(operation, "正在拉取网关镜像")
@@ -184,7 +184,7 @@ class DesktopOperator(
 
         val hash = specs.fingerprint(instance, desktopImage, gatewayImage)
         var containers = monitor.containersOf(instance)
-        val reusable = containers.complete && instance.appliedHash == hash && containers.desktop?.imageId == desktopImageId
+        val reusable = containers.complete && instance.appliedHash == hash && containers.desktop?.imageId == localImage.id
         if (!reusable) {
             if (containers.all.isNotEmpty()) {
                 progress(operation, "正在按新配置重建容器")
@@ -360,7 +360,9 @@ class DesktopOperator(
 
     private fun attachEntry() {
         try {
-            entry.attach(mapper.selectAll().filter { monitor.operationOf(it.id) == null && monitor.containersOf(it).gateway?.let(DesktopEntry::serves) == true })
+            val idle = mapper.selectAll().filter { monitor.operationOf(it.id) == null }
+            val containers = monitor.containersOf(idle)
+            entry.attach(idle.filter { containers.getValue(it.id).gateway?.let(DesktopEntry::serves) == true })
         } catch (ex: Exception) {
             log.debug("跳过桌面入口检查：{}", ex.message)
         }

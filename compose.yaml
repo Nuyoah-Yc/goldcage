@@ -160,6 +160,8 @@ services:
       - ${DOWNLOADS_DIR:-scratch-downloads}:/workspace/Downloads
       - ${CODE_DIR:-scratch-code}:/workspace/code
     mem_limit: ${MEM_LIMIT:-8g}
+    # 防止桌面里的程序失控，耗尽宿主机的进程号。线程也计算在内，刚启动的桌面约 540 个
+    pids_limit: 16384
     restart: unless-stopped
 
 secrets:

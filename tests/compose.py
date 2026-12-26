@@ -147,6 +147,13 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(profile["defaultAction"], "SCMP_ACT_ERRNO")
         self.assertTrue(profile["syscalls"])
 
+    def test_process_limit(self):
+        engine = ROOT / "scaffold-system/scaffold-modules/src/main/kotlin/com/scaffold/modules/desktop/engine/DockerContainerEngine.kt"
+        limit = re.search(r"MAX_PROCESSES = ([\d_]+)", engine.read_text(encoding="utf-8")).group(1).replace("_", "")
+        result = self.config("gc-pids", 3000, "desktop", secrets.token_hex(24))
+        self.assertEqual(result.returncode, 0, "Compose configuration failed")
+        self.assertEqual(str(json.loads(result.stdout)["services"]["desktop"]["pids_limit"]), limit)
+
     def test_isolated_instances(self):
         previous_volumes = set()
         for project, port, user, dmi in (("gc-one", 3000, "", False),

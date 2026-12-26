@@ -111,7 +111,7 @@ class DesktopService(
         val latest = mapper.selectAll().lastOrNull { it.id in visible }
         val image = monitor.desktopImage()
         return mapOf(
-            "image" to mapOf("name" to image, "available" to engineCall { monitor.isDesktopImage(image) }),
+            "image" to mapOf("name" to image, "available" to engineCall { monitor.isDesktopImage(engine.image(image)) }),
             "retained" to retained().map { mapOf("id" to it.id, "name" to it.instanceName, "volume" to it.dataVolume) },
             "defaults" to mapOf(
                 "hostname" to DesktopRules.randomHostname(),
@@ -125,9 +125,19 @@ class DesktopService(
         )
     }
 
-    /** 是否仍在使用内置的默认管理员密码。能控制 Docker 等同于能控制宿主机，页面据此提醒修改。 */
-    fun usesDefaultPassword(): Boolean =
-        mapper.selectAdminPasswordHash()?.let { passwordEncoder.matches("admin123", it) } ?: false
+    /** 上一次核对过的密码摘要和结果。 */
+    @Volatile
+    private var checkedPassword: Pair<String, Boolean>? = null
+
+    /**
+     * 是否仍在使用内置的默认管理员密码。能控制 Docker 等同于能控制宿主机，页面据此提醒修改。
+     * 每次打开页面都会查询，而比对密码故意设计得很慢，所以密码没变时沿用上次的结果。
+     */
+    fun usesDefaultPassword(): Boolean {
+        val hash = mapper.selectAdminPasswordHash() ?: return false
+        checkedPassword?.takeIf { it.first == hash }?.let { return it.second }
+        return passwordEncoder.matches("admin123", hash).also { checkedPassword = hash to it }
+    }
 
     // ── 配置 ──
 
@@ -153,7 +163,7 @@ class DesktopService(
         DesktopRules.merge(row, request)
         DesktopRules.validate(row)
         val image = monitor.desktopImage()
-        if (!engineCall { monitor.isDesktopImage(image) }) throw BusinessException("本机没有桌面镜像 $image，请先在项目目录执行 docker build -t $image desktop")
+        if (!engineCall { monitor.isDesktopImage(engine.image(image)) }) throw BusinessException("本机没有桌面镜像 $image，请先在项目目录执行 docker build -t $image desktop")
         requireUnique(row)
         mapper.insert(row, currentUsername())
         monitor.touch()

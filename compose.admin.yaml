@@ -70,7 +70,8 @@ services:
         umask 077
         [ -s /data/jwt.secret ] || head -c 48 /dev/urandom | base64 -w 0 > /data/jwt.secret
         JWT_SECRET="$$(cat /data/jwt.secret)"; export JWT_SECRET
-        exec java --enable-native-access=ALL-UNNAMED -jar /app/app.jar
+        # Java 默认按整机内存的比例占用内存，机器越大占得越多；后台用不了这么多，留给桌面
+        exec java -Xms64m -Xmx2g -XX:+UseSerialGC -XX:+UseCompactObjectHeaders --enable-native-access=ALL-UNNAMED -jar /app/app.jar
     environment:
       DB_HOST: postgres
       DB_NAME: goldcage

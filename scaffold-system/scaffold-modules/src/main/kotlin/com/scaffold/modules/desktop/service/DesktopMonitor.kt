@@ -16,6 +16,7 @@ import com.scaffold.modules.desktop.domain.resolveStatus
 import com.scaffold.modules.desktop.engine.ContainerEngine
 import com.scaffold.modules.desktop.engine.ContainerSnapshot
 import com.scaffold.modules.desktop.engine.EngineException
+import com.scaffold.modules.desktop.engine.LocalImage
 import com.scaffold.modules.desktop.engine.StatsSample
 import com.scaffold.modules.desktop.mapper.DesktopMapper
 import org.slf4j.LoggerFactory
@@ -125,7 +126,18 @@ class DesktopMonitor(
     }
 
     fun containersOf(instance: DesktopInstance): DesktopContainers {
-        val managed = engine.list(mapOf(LABEL_KEY to instance.instanceKey))
+        return containersOf(instance, engine.list(mapOf(LABEL_KEY to instance.instanceKey)))
+    }
+
+    /** 一次取得多台桌面的容器，键为桌面主键；比逐台查询少很多次请求。 */
+    fun containersOf(instances: List<DesktopInstance>): Map<Long, DesktopContainers> {
+        if (instances.isEmpty()) return emptyMap()
+        val managed = engine.list(mapOf(LABEL_KEY to null)).groupBy { it.labels[LABEL_KEY] }
+        return instances.associate { it.id to containersOf(it, managed[it.instanceKey].orEmpty()) }
+    }
+
+    /** [managed] 为本系统给这台桌面创建的容器；没有时，接入的桌面使用原来的 Compose 容器。 */
+    private fun containersOf(instance: DesktopInstance, managed: List<ContainerSnapshot>): DesktopContainers {
         if (managed.isNotEmpty()) {
             return DesktopContainers(
                 gateway = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_GATEWAY },
@@ -140,7 +152,19 @@ class DesktopMonitor(
     fun desktopImage(): String = params.text(PARAM_DESKTOP_IMAGE)?.trim() ?: DEFAULT_DESKTOP_IMAGE
 
     /** 只允许本项目构建的镜像：其他镜像没有登录保护和隔离设置。 */
-    fun isDesktopImage(image: String): Boolean = engine.images().any { image in it.tags && it.labels[IMAGE_LABEL] == IMAGE_TITLE }
+    fun isDesktopImage(image: LocalImage?): Boolean = image?.labels?.get(IMAGE_LABEL) == IMAGE_TITLE
+
+    private class SeenImage(val name: String, val id: String?, val at: Instant)
+
+    @Volatile
+    private var seenImage: SeenImage? = null
+
+    /** 状态刷新时用的桌面镜像 ID。查镜像比查容器还慢，而它只在重新构建后才变，隔 [IMAGE_TTL] 才查一次。 */
+    private fun desktopImageId(name: String): String? {
+        val now = Instant.now()
+        seenImage?.takeIf { it.name == name && it.at.isAfter(now.minus(IMAGE_TTL)) }?.let { return it.id }
+        return engine.imageId(name).also { seenImage = SeenImage(name, it, now) }
+    }
 
     fun gatewayImage(): String = params.text(PARAM_GATEWAY_IMAGE)?.trim() ?: DEFAULT_GATEWAY_IMAGE
 
@@ -156,11 +180,13 @@ class DesktopMonitor(
             val info = engine.info()
             val desktopImage = desktopImage()
             val gatewayImage = gatewayImage()
-            val desktopImageId = engine.imageId(desktopImage)
+            val desktopImageId = desktopImageId(desktopImage)
             val reachable = entry.networks()
             val live = HashSet<String>()
-            val views = mapper.selectAll().map { instance ->
-                val containers = containersOf(instance)
+            val instances = mapper.selectAll()
+            val found = containersOf(instances)
+            val views = instances.map { instance ->
+                val containers = found.getValue(instance.id)
                 containers.all.filter { it.running }.mapTo(live) { it.id }
                 viewOf(instance, containers, specs.fingerprint(instance, desktopImage, gatewayImage), desktopImageId, reachable, info.cpus)
             }
@@ -389,6 +415,7 @@ class DesktopMonitor(
         private val log = LoggerFactory.getLogger(DesktopMonitor::class.java)
         private val TICK: Duration = Duration.ofSeconds(2)
         private val COALESCE: Duration = Duration.ofMillis(120)
+        private val IMAGE_TTL: Duration = Duration.ofSeconds(10)
         private val HEARTBEAT: Duration = Duration.ofSeconds(15)
         private val STREAM_LIFETIME: Duration = Duration.ofMinutes(10)
         private const val MAX_VIEWERS = 200

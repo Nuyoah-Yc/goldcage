@@ -43,8 +43,11 @@ import java.io.InputStream
 import java.net.URLEncoder
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -65,6 +68,9 @@ class DockerContainerEngine(
     private val client: DockerClient get() = connection.value.client
     private val json = ObjectMapper()
 
+    /** 同时读取多个容器的详情；限制并发，避免桌面多时挤占采样和操作的连接。 */
+    private val inspectors = Executors.newFixedThreadPool(8, Thread.ofVirtual().name("desktop-inspect-", 0).factory())
+
     private fun connect(): Connection {
         val config = DefaultDockerClientConfig.createDefaultConfigBuilder()
             .apply { if (dockerHost.isNotBlank()) withDockerHost(dockerHost.trim()) }
@@ -80,6 +86,7 @@ class DockerContainerEngine(
     }
 
     override fun destroy() {
+        inspectors.shutdownNow()
         if (connection.isInitialized()) client.close()
     }
 
@@ -93,7 +100,14 @@ class DockerContainerEngine(
             .withShowAll(true)
             .withFilter("label", labels.map { (key, value) -> if (value == null) key else "$key=$value" })
             .exec()
-            .mapNotNull { inspect(it.id) }
+            .map { inspectors.submit(Callable { inspect(it.id) }) }
+            .mapNotNull {
+                try {
+                    it.get()
+                } catch (ex: ExecutionException) {
+                    throw ex.cause ?: ex
+                }
+            }
     }
 
     /**
@@ -143,23 +157,13 @@ class DockerContainerEngine(
         )
     }
 
-    override fun imageId(image: String): String? = call("查询镜像") {
+    /** 只查这一个镜像：列出本机全部镜像要逐个统计，镜像多时很慢。 */
+    override fun image(name: String): LocalImage? = call("查询镜像") {
         try {
-            client.inspectImageCmd(image).exec().id
+            val image = client.inspectImageCmd(name).exec()
+            LocalImage(checkNotNull(image.id) { "镜像信息缺少 ID" }, image.config?.labels.orEmpty())
         } catch (_: NotFoundException) {
             null
-        }
-    }
-
-    override fun images(): List<LocalImage> = call("查询镜像") {
-        client.listImagesCmd().exec().map { image ->
-            LocalImage(
-                id = image.id,
-                tags = image.repoTags.orEmpty().filterNot { it.contains("<none>") },
-                sizeBytes = image.size ?: 0,
-                createdAt = Instant.ofEpochSecond(image.created ?: 0),
-                labels = image.labels.orEmpty(),
-            )
         }
     }
 
@@ -260,10 +264,24 @@ class DockerContainerEngine(
     }
 
     override fun start(id: String): Unit = call("启动容器") {
+        limitProcesses(id)
         try {
             client.startContainerCmd(id).exec()
         } catch (_: NotModifiedException) {
             // 已在运行
+        }
+    }
+
+    /**
+     * Docker 默认不限制进程数，一台桌面里的程序失控会耗尽整台宿主机的进程号，拖垮其他桌面和 Docker 本身。
+     * 每次启动时设置而不是创建时：现有的桌面不用重建也会生效，也不会因此提示需要重启。
+     */
+    private fun limitProcesses(id: String) {
+        val request = DockerHttpClient.Request.builder().method(DockerHttpClient.Request.Method.POST).path("/containers/$id/update")
+            .putHeader("Content-Type", "application/json").bodyBytes(*"""{"PidsLimit":$MAX_PROCESSES}""".toByteArray()).build()
+        connection.value.http.execute(request).use { response ->
+            // 少数系统不支持这项限制，不影响使用
+            if (response.statusCode != 200) log.warn("没能限制容器 {} 的进程数：{}", id.take(12), readable(response.body.readAllBytes().toString(Charsets.UTF_8)))
         }
     }
 
@@ -474,6 +492,9 @@ class DockerContainerEngine(
     companion object {
         private val log = LoggerFactory.getLogger(DockerContainerEngine::class.java)
         private val PULL_TIMEOUT: Duration = Duration.ofMinutes(15)
+
+        /** 线程也计算在内：刚启动的桌面约 540 个，编译大型项目时几千个。与根目录 compose.yaml 的 pids_limit 一致。 */
+        private const val MAX_PROCESSES = 16_384
         private val ERROR_BODY = Regex("\"message\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
         private val STATUS_PREFIX = Regex("^Status \\d+: ")
         private val HOST_PATH_ERROR = Regex("(?:CreateFile|GetFileAttributesEx|mkdir) (.+?): ")
