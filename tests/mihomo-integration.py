@@ -1,4 +1,4 @@
-"""Run only in the disposable offline test container described in the README."""
+"""Run only in the disposable offline test container described in docs/scripts.md."""
 import json
 import secrets
 import tempfile

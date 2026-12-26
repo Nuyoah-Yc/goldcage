@@ -1,6 +1,6 @@
 # GoldCage 技术架构
 
-这份文档说明 GoldCage 由哪些部分组成、每一层怎么隔离、数据和流量怎么走，以及目前已知的限制。部署步骤见 [Linux 部署](../README.md#linux-部署)或 [macOS 与 Windows 部署](../README.md#macos-与-windows-部署)。
+这份文档说明 GoldCage 由哪些部分组成、每一层怎么隔离、数据和流量怎么走，以及目前已知的限制。用启动脚本的部署步骤见 [Linux 部署](scripts.md#linux-部署)或 [macOS 与 Windows 部署](scripts.md#macos-与-windows-部署)。
 
 ## 1. 设计目标
 
@@ -44,7 +44,7 @@
 
 ## 3. 网络层
 
-启用 [内置订阅管理](../README.md#内置-mihomo-和-clash-订阅可选) 后，桌面仍由 sing-box 接管。桌面外部域名继续经现有 DoH 出口。Mihomo 独立模式另用 IP 地址指定的 DoH 服务器解析订阅和节点域名，避免依赖尚未就绪的节点。
+启用 [内置订阅管理](scripts.md#内置-mihomo-和-clash-订阅可选) 后，桌面仍由 sing-box 接管。桌面外部域名继续经现有 DoH 出口。Mihomo 独立模式另用 IP 地址指定的 DoH 服务器解析订阅和节点域名，避免依赖尚未就绪的节点。
 
 - Windows 模式由启动脚本运行本项目的 Mihomo 和管理页，sing-box 连接 `host.docker.internal:17890`。Windows 端仅监听回环地址。未配置订阅时，`GoldCage` 组只包含 `REJECT`。订阅验证后该组只包含 `AUTO` 和订阅节点。连接节点、下载订阅和解析节点域名都从物理网卡发出（配置里的 `interface-name`，由 `mihomo/native.py` 自动识别），否则宿主机代理软件的 TUN 会截住这些连接，再代理一次。节点域名同时向 223.5.5.5、1.1.1.1 和 8.8.8.8 的 DoH 查询，取最先返回的结果。找不到物理网卡时不绑定。此模式不探测 Clashmi 端口，不修改 Windows 或 Docker Desktop 的代理设置。管理密钥来自项目的 `.env`。
 - Docker 模式下，SOCKS5 上游是 Compose 网络中的 `mihomo:7890`，服务名交给 Docker 内部 DNS 解析。没有订阅时使用 `HOST`，指向宿主机的 SOCKS5 代理。密钥由 Compose secret 提供，代理端口不发布到宿主机。
@@ -138,7 +138,7 @@ Mihomo 通过 HTTPS 获取订阅，下载路径独立于待加载的节点组。
   - 结果是窗口无论放在哪块屏上，远程分辨率都一样，界面大小一致；普通屏上画面按 2 倍分辨率渲染再缩小显示。实测：像素密度 1 和 2 的浏览器请求的分辨率相同。
 - **固定使用 X11 会话**：底座的 KDE 默认走 Wayland，Dockerfile 用 `PIXELFLUX_WAYLAND=false` 改回 X11。keysync 要向 X 服务器查询键码绑定，Wayland 下不起作用。
 - KDE 的系统级默认设置在 `desktop/root/etc/xdg/`：关闭锁屏和切换用户（桌面用户没有登录口令，锁住后无法再进入）、KWallet、文件索引，并把默认浏览器设为 Chrome。用户自己的设置存在数据卷里。锁屏和切换用户之外的各项都可以在桌面里改回。
-- Selkies 在容器里监听 3000（HTTP）和 3001（HTTPS）。默认仅发布本机 HTTP 端口。通过 `DESKTOP_BIND=0.0.0.0` 和 [HTTPS 映射](../README.md#局域网访问) 可以对全部 IPv4 网卡提供访问。
+- Selkies 在容器里监听 3000（HTTP）和 3001（HTTPS）。默认仅发布本机 HTTP 端口。通过 `DESKTOP_BIND=0.0.0.0` 和 [HTTPS 映射](scripts.md#局域网访问) 可以对全部 IPv4 网卡提供访问。
 - 访问地址：网页客户端解码画面要用浏览器的 WebCodecs，它只在"安全上下文"里可用。所以用 HTTP 访问时，只能用 `http://127.0.0.1:3000` 或 `http://localhost:3000`；换成局域网 IP 或其他主机名，页面会提示需要 HTTPS。
 - 桌面登录使用 Webtop Basic Auth，用户名和口令来自 `DESKTOP_USER` 与 `DESKTOP_PASSWORD`。未设置 `DESKTOP_ALLOWED_ORIGINS` 时仅允许本机回环来源，显式设置为空时校验同源。命令通道关闭。桌面会话清理登录环境变量。掌握 Docker 管理权限的人仍可读取容器配置。
 
@@ -177,7 +177,7 @@ Mihomo 通过 HTTPS 获取订阅，下载路径独立于待加载的节点组。
 
 每把密钥拥有单独的任务目录。`dispatch.sh` 校验完整请求，拒绝任意命令、路径和额外参数。可执行任务由宿主机维护，输入和工作目录在任务脚本内指定。后台作业使用独立的 tmux 服务。`--attach` 返回已结束作业的输出，`--log` 可查看运行中的日志。
 
-旧版 SSH 授权和登录会话不受容器更新控制。撤销步骤见 [README](../README.md#hostrun)。
+旧版 SSH 授权和登录会话不受容器更新控制。撤销步骤见[宿主机任务](usage.md#hostrun)。
 
 ## 10. 安全模型与已知限制
 

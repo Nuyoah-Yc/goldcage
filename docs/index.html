@@ -309,7 +309,7 @@ const steps=[
 document.getElementById("steps").innerHTML=steps.map(([t,d,c])=>`<li><div><h3>${esc(t)}</h3><p>${esc(d)}</p><div class="code"><pre><code>${esc(c)}</code></pre><button type="button">复制</button></div></div></li>`).join("");
 
 const lim=[
- ["hostrun 任务授权","只授权可信脚本。宿主机不会自动撤销旧版 SSH 密钥，请按 README 执行迁移。"],
+ ["hostrun 任务授权","只授权可信脚本。宿主机不会自动撤销旧版 SSH 密钥，请按 docs/usage.md 执行迁移。"],
  ["保护登录配置","本机桌面使用 Basic Auth。妥善保管 .env，不要对外开放桌面端口。"],
  ["应用沙箱","Chrome、Claude、ChatGPT 和 Antigravity App 默认保留应用沙箱，需要宿主机内核支持用户命名空间。"],
  ["中文偶尔会丢字","应用主线程卡顿时，Chrome 偶尔会吞掉远程桌面送来的汉字。keysync 消除了错字，丢字只是减少，没有根除。"],

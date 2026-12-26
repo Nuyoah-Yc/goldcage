@@ -14,7 +14,7 @@ while [ $# -gt 0 ]; do
     --host-user) user=${2:?缺少宿主机任务账号}; shift 2 ;;
     --host-ip) host=${2:?缺少宿主机地址}; shift 2 ;;
     -h|--help) echo "用法：box-hostrun-setup --host-user 专用账号 [--host-ip 主机]"; exit 0 ;;
-    *) echo "只支持受限的宿主机任务，请查看 README 中的迁移说明。" >&2; exit 2 ;;
+    *) echo "只支持受限的宿主机任务，请查看 docs/usage.md 中的迁移说明。" >&2; exit 2 ;;
   esac
 done
 if [[ ! "$user" =~ ^[a-zA-Z_][a-zA-Z0-9_.-]*$ || "$user" = root || ! "$host" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; then
