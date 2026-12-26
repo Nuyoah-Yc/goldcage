@@ -1,0 +1,14 @@
+# 测试专用配置，优先于主配置
+spring:
+  testcontainers:
+    beans:
+      # 临时的 PostgreSQL 与 Redis 同时启动
+      startup: parallel
+
+scaffold:
+  jwt:
+    # 只用于测试签名，不需要在本机设置 JWT_SECRET
+    secret: integration-test-only-secret-0123456789
+  file:
+    # 上传的文件放在构建目录，随 clean 清除
+    dir: target/test-uploads

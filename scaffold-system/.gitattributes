@@ -1,0 +1,3 @@
+# Maven Wrapper 的换行符固定，避免在 Windows 检出后 mvnw 无法在 Linux 容器和 CI 中执行
+/mvnw text eol=lf
+*.cmd text eol=crlf

@@ -1,0 +1,28 @@
+spring:
+  main:
+    banner-mode: console
+  datasource:
+    driver-class-name: org.postgresql.Driver
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:scaffold_system}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+springdoc:
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:true}
+
+scaffold:
+  db:
+    # 数据库会话时区：IANA 时区名或 UTC 偏移均可（如 Asia/Shanghai、+08:00）。
+    # DatabaseSessionTimeZone 会为每个连接执行 SET TIME ZONE，偏移写法自动换算，避免被 PostgreSQL 按 POSIX 规则解析反。
+    timezone: ${DB_TIMEZONE:Asia/Shanghai}
+
+logging:
+  level:
+    root: info
+    com.scaffold: info

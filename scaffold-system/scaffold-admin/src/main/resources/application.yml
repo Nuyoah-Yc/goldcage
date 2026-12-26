@@ -1,0 +1,48 @@
+spring:
+  application:
+    name: scaffold-admin
+  profiles:
+    active: dev
+  flyway:
+    # 引入 Flyway 之前手工导入过 V1、V2 的旧库：视为已在版本 2，从 V3 开始执行；空库从 V1 执行
+    baseline-on-migrate: true
+    baseline-version: 2
+    # 底座与业务脚本各自按日期编号，合并底座更新时允许补执行编号较早的脚本
+    out-of-order: true
+
+  servlet:
+    multipart:
+      # 单个文件上限；前面有 nginx 时，client_max_body_size 也要不小于该值
+      max-file-size: ${FILE_MAX_SIZE:20MB}
+      max-request-size: ${FILE_MAX_REQUEST_SIZE:50MB}
+
+server:
+  port: 8080
+  tomcat:
+    # 超过上限的上传也读完再返回，否则浏览器只会看到连接中断，看不到「文件超过大小上限」
+    max-swallow-size: 100MB
+
+# 接口文档默认关闭，开发环境在 application-dev.yml 中打开
+springdoc:
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:false}
+    # Knife4j 页面只完整支持 3.0，默认的 3.1 会缺少部分字段说明
+    version: openapi_3_0
+  packages-to-scan: com.scaffold
+
+scaffold:
+  api-prefix: /api
+  security:
+    # 业务追加的免登录地址，支持 /** 通配；健康检查、验证码、登录已内置放行
+    anonymous-paths: []
+  file:
+    # 上传文件的存储目录，相对路径以后端启动目录为准；允许的扩展名见 FileProperties
+    dir: ${FILE_DIR:./uploads}
+  jwt:
+    secret: "${JWT_SECRET}"
+    expires-seconds: 7200
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    call-setters-on-nulls: true
