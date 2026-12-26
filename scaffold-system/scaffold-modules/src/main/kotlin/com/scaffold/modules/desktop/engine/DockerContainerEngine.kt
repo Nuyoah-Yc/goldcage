@@ -44,9 +44,11 @@ import java.net.URLEncoder
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 通过 Docker Engine API 管理容器。默认连接本机引擎：Windows 用命名管道，其他系统用 /var/run/docker.sock；
@@ -161,26 +163,40 @@ class DockerContainerEngine(
         }
     }
 
-    override fun pull(image: String, onProgress: (Int) -> Unit) = call("拉取镜像 $image") {
+    override fun pull(image: String, onProgress: (Int) -> Unit): Unit = call("拉取镜像 $image") {
         val layers = ConcurrentHashMap<String, Pair<Long, Long>>()
         val percent = AtomicInteger()
+        val failure = AtomicReference<String>()
+        val finished = CountDownLatch(1)
         val callback = object : ResultCallback.Adapter<PullResponseItem>() {
             override fun onNext(item: PullResponseItem) {
+                // 开始下载后才出的错，Docker 仍返回成功状态，原因只写在进度里
+                item.errorDetail?.message?.let(failure::set)
                 val total = item.progressDetail?.total ?: return
                 layers[item.id ?: return] = (item.progressDetail?.current ?: 0L) to total
                 val sum = layers.values.sumOf { it.second }
                 if (sum > 0) percent.set((layers.values.sumOf { it.first } * 100 / sum).toInt().coerceIn(0, 100))
             }
+
+            /** 下载完成和连接出错最后都会走到这里。 */
+            override fun close() {
+                super.close()
+                finished.countDown()
+            }
         }
         client.pullImageCmd(withTag(image)).exec(callback)
         callback.use {
             val deadline = System.nanoTime() + PULL_TIMEOUT.toNanos()
-            // 下载卡住时没有进度事件，也要按时回报，调用方才能及时中止
-            while (!callback.awaitCompletion(1, TimeUnit.SECONDS)) {
+            // 下载卡住时没有进度事件，也要按时回报，调用方才能及时中止。
+            // 不能用 awaitCompletion(1, SECONDS)：它等不到结果也会关闭连接，超过一秒的下载都会被中断，还当成已完成
+            while (!finished.await(1, TimeUnit.SECONDS)) {
                 if (System.nanoTime() > deadline) throw EngineException("拉取镜像 $image 超时，请检查网络或 Docker 的代理设置")
                 onProgress(percent.get())
             }
+            // 连接出错时在这里抛出
+            callback.awaitCompletion()
         }
+        failure.get()?.let { throw EngineException("拉取镜像 $image 失败：${readable(it)}") }
     }
 
     override fun create(spec: ContainerSpec): String = call("创建容器") {
@@ -479,6 +495,7 @@ class DockerContainerEngine(
                 // Docker Desktop 打不开宿主机目录时返回 Windows 的原始错误，如 CreateFile D:\data: The device is not ready.
                 HOST_PATH_ERROR.containsMatchIn(text) -> "宿主机目录无法使用：${HOST_PATH_ERROR.find(text)!!.groupValues[1]}，请确认磁盘和目录存在"
                 "No such image" in text -> "本机没有所需的镜像"
+                "toomanyrequests" in text -> "镜像仓库限制了匿名下载次数，请稍后再试，或先在本机执行 docker login"
                 else -> text.ifEmpty { "未知错误" }
             }
         }
