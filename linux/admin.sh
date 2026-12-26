@@ -17,6 +17,10 @@ USAGE
 }
 compose() { docker compose -f compose.admin.yaml "$@"; }
 
+# 构建附带的来源证明里有时间，会让镜像每次都变。内容没改时镜像要保持不变，更新后台才不会重建 entry、断开打开着的桌面。
+# 不写成编排里的 provenance: false，旧版 Compose 不认识它，会直接报错。
+export BUILDX_NO_DEFAULT_ATTESTATIONS=1
+
 # 默认的备份目录由 Docker 自动创建时，其他账号可以进入。里面有登录状态，提前建好并收紧权限。
 prepare_backups() {
   local dir="${ADMIN_BACKUP_DIR:-./backups}"

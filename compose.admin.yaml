@@ -146,8 +146,6 @@ services:
     logging: *logging
     build:
       context: ./entry
-      # 来源证明里有构建时间，会让镜像每次都变。内容没改时镜像要保持不变，更新后台才不会重建入口、断开桌面
-      provenance: false
       args:
         HTTP_PROXY: ${BUILD_PROXY:-}
         HTTPS_PROXY: ${BUILD_PROXY:-}

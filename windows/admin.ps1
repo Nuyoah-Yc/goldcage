@@ -40,6 +40,8 @@ foreach ($image in 'goldcage-admin-backend:1', 'goldcage-admin-frontend:1', 'gol
 if ($needBuild) {
     # Docker Desktop 自带的代理会沿用 Windows 的代理设置；本机开着 TUN 模式的代理软件时，构建容器直连往往不通
     if (-not $env:BUILD_PROXY) { $env:BUILD_PROXY = 'http://http.docker.internal:3128' }
+    # 构建附带的来源证明里有时间，会让镜像每次都变。内容没改时镜像要保持不变，更新后台才不会重建 entry、断开打开着的桌面
+    $env:BUILDX_NO_DEFAULT_ATTESTATIONS = '1'
     Write-Host '正在构建管理后台，第一次通常需要几分钟...' -ForegroundColor Yellow
     docker @Compose build
     if ($LASTEXITCODE -ne 0) { Fail '构建失败，请检查网络后重试，或查看上面的报错。' }
