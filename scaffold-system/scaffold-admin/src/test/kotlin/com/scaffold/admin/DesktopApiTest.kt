@@ -28,6 +28,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** 远程桌面管理：配置存数据库，启停、重建、接入和实时状态。容器由 [FakeContainerEngine] 模拟。 */
 @SpringBootTest(classes = [ScaffoldAdminApplication::class], webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -571,6 +574,27 @@ class DesktopApiTest {
         val own = create("name" to "自建")
         val refused = restTemplate.exchangeJson("/api/desktop/instances/$own?scope=RECORD", HttpMethod.DELETE, null, admin)
         assertThat(refused.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+    }
+
+    /** 别的请求正在刷新时，后来的请求要等它完成，不能拿到变化之前的状态。 */
+    @Test
+    fun readersWaitForARefreshAlreadyInProgress() {
+        restTemplate.getJson("/api/desktop/runtime", admin)
+        val id = create("name" to "刚新建")
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        engine.beforeInfo = {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+
+        val first = CompletableFuture.supplyAsync { runtime(id) }
+        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
+        val second = CompletableFuture.supplyAsync { runtime(id) }
+        Thread.sleep(200)
+        release.countDown()
+
+        assertThat(listOf(first, second).map { it.get(5, TimeUnit.SECONDS)["status"] }).containsOnly("not_created")
     }
 
     // ── 实时推送 ──

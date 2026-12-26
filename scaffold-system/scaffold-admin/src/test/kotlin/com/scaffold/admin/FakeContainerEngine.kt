@@ -56,6 +56,10 @@ class FakeContainerEngine : ContainerEngine {
     @Volatile
     var beforeArchive: () -> Unit = {}
 
+    /** 读取引擎概况前执行，也就是每次刷新状态的开头；可以等待，用来模拟较慢的刷新。 */
+    @Volatile
+    var beforeInfo: () -> Unit = {}
+
     @Volatile
     var available = true
 
@@ -72,6 +76,7 @@ class FakeContainerEngine : ContainerEngine {
         volumes.clear()
         helpers.clear()
         beforeArchive = {}
+        beforeInfo = {}
         healthAfterStart = "healthy"
         createFailure = null
         available = true
@@ -96,6 +101,7 @@ class FakeContainerEngine : ContainerEngine {
 
     override fun info(): EngineInfo {
         requireAvailable()
+        beforeInfo()
         return EngineInfo("test", 8, 16L shl 30)
     }
 

@@ -75,6 +75,9 @@ class DesktopMonitor(
     private val changed = lock.newCondition()
     private var version = 0L
     private var dirty = false
+
+    /** 正在刷新：变化标记已经清掉，但 [current] 还是旧的。 */
+    private var refreshing = false
     private var loopRunning = false
 
     private val refreshLock = ReentrantLock()
@@ -116,7 +119,7 @@ class DesktopMonitor(
 
     /** 最近一次状态；超过 [maxAge] 时先刷新。同时到达的请求共用一次刷新。 */
     fun snapshot(maxAge: Duration = Duration.ofSeconds(1)): RuntimeSnapshot {
-        val stale = { current.at.isBefore(Instant.now().minus(maxAge)) || lock.withLock { dirty } }
+        val stale = { current.at.isBefore(Instant.now().minus(maxAge)) || lock.withLock { dirty || refreshing } }
         if (stale()) refreshLock.withLock { if (stale()) refresh() }
         return current
     }
@@ -144,7 +147,10 @@ class DesktopMonitor(
     fun fingerprint(instance: DesktopInstance): String = specs.fingerprint(instance, desktopImage(), gatewayImage())
 
     private fun refresh() = refreshLock.withLock {
-        lock.withLock { dirty = false }
+        lock.withLock {
+            dirty = false
+            refreshing = true
+        }
         val at = Instant.now()
         current = try {
             val info = engine.info()
@@ -169,6 +175,7 @@ class DesktopMonitor(
             RuntimeSnapshot(EngineView(false, ex.message), views, at)
         }
         lock.withLock {
+            refreshing = false
             version++
             changed.signalAll()
         }
