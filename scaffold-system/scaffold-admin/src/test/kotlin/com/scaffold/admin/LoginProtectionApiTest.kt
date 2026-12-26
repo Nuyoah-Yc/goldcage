@@ -1,11 +1,14 @@
 package com.scaffold.admin
 
+import com.scaffold.framework.security.TrustedDevices
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.client.TestRestTemplate
 import org.springframework.http.HttpEntity
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -100,6 +103,53 @@ class LoginProtectionApiTest {
         }
     }
 
+    /** 别人故意输错密码，只锁住没有登录过这个账号的浏览器；本人常用的浏览器单独计数。 */
+    @Test
+    fun othersCannotLockOutABrowserThatHasLoggedInBefore() {
+        val username = newUser("known", "right-password")
+        withParam("sys.login.maxFailures", "3") {
+            val device = deviceOf(submit(username, "right-password", null))
+            repeat(3) { submit(username, "guess", null) }
+            assertThat(submit(username, "right-password", null).body!!["message"].toString()).contains("账号已锁定")
+
+            assertThat(submit(username, "wrong", device).body).containsEntry("message", "账号或密码错误，还可尝试 2 次")
+            val login = submit(username.uppercase(), "right-password", device)
+            assertThat(login.statusCode).isEqualTo(HttpStatus.OK)
+            assertThat(deviceOf(login)).describedAs("继续使用原来的编号").isEqualTo(device)
+            // 本人登录成功，不会让猜密码的人重新获得机会
+            assertThat(submit(username, "guess", null).body!!["message"].toString()).contains("账号已锁定")
+
+            // 编号被偷走也只有同样多的机会，重置密码一并解除
+            repeat(3) { submit(username, "guess", device) }
+            assertThat(submit(username, "right-password", device).body!!["message"].toString()).contains("账号已锁定")
+            val id = jdbcTemplate.queryForObject("SELECT id FROM sys_user WHERE username = ?", Long::class.java, username)
+            restTemplate.exchangeJson("/api/system/users/$id/password", HttpMethod.PUT, mapOf("password" to "new-password"), adminHeaders())
+            assertThat(submit(username, "new-password", device).statusCode).isEqualTo(HttpStatus.OK)
+            assertThat(submit(username, "new-password", null).statusCode).isEqualTo(HttpStatus.OK)
+        }
+    }
+
+    @Test
+    fun browserIdsOnlyCountForAccountsTheyHaveLoggedInTo() {
+        val username = newUser("victim", "right-password")
+        withParam("sys.login.maxFailures", "3") {
+            val other = deviceOf(submit("admin", "admin123", null))
+            // 登录过别的账号、随手编造、格式不对的编号，都与没有编号一样
+            listOf(other, "0".repeat(32), "../x").forEach { submit(username, "guess", it) }
+            assertThat(submit(username, "right-password", null).body!!["message"].toString()).contains("账号已锁定")
+            assertThat(submit(username, "right-password", other).body!!["message"].toString()).contains("账号已锁定")
+        }
+    }
+
+    @Test
+    fun browserIdIsHiddenFromScriptsAndOnlySentWhenLoggingIn() {
+        val cookie = submit("admin", "admin123", null).headers.getFirst(HttpHeaders.SET_COOKIE)!!
+        assertThat(cookie).contains("HttpOnly", "SameSite=Strict", "Path=/api/auth/login").doesNotContain("Secure")
+        assertThat(submit("admin", "admin123", null, https = true).headers.getFirst(HttpHeaders.SET_COOKIE)).contains("Secure")
+        assertThat(submit("admin", "bad-password", null).headers.getFirst(HttpHeaders.SET_COOKIE)).isNull()
+        TestAuthClient.login(restTemplate, "admin", "admin123")
+    }
+
     @Test
     fun zeroDisablesLocking() {
         withParam("sys.login.maxFailures", "0") {
@@ -147,6 +197,36 @@ class LoginProtectionApiTest {
         "/api/auth/login", HttpMethod.POST,
         HttpEntity(mapOf("username" to username, "password" to password, "captcha" to code, "captchaUuid" to uuid)), MAP_TYPE,
     )
+
+    /** 带着 [device] 登录，与同一个浏览器再次登录一致。 */
+    private fun submit(username: String, password: String, device: String?, https: Boolean = false): ResponseEntity<JsonMap> {
+        val uuid = captcha()["uuid"]
+        val headers = HttpHeaders()
+        device?.let { headers.add(HttpHeaders.COOKIE, "${TrustedDevices.COOKIE}=$it") }
+        if (https) headers.add("X-Forwarded-Proto", "https")
+        return restTemplate.exchangeJson(
+            "/api/auth/login", HttpMethod.POST,
+            mapOf("username" to username, "password" to password, "captcha" to CaptchaCodes.of(uuid), "captchaUuid" to uuid), headers,
+        )
+    }
+
+    private fun deviceOf(response: ResponseEntity<JsonMap>): String {
+        assertThat(response.statusCode).isEqualTo(HttpStatus.OK)
+        return response.headers.getFirst(HttpHeaders.SET_COOKIE)!!.substringAfter("=").substringBefore(";")
+    }
+
+    private fun newUser(prefix: String, password: String): String {
+        val username = "${prefix}_${System.nanoTime()}"
+        restTemplate.exchangeJson(
+            "/api/system/users", HttpMethod.POST, mapOf("username" to username, "nickname" to "锁定测试", "password" to password), adminHeaders(),
+        ).also { assertThat(it.statusCode).isEqualTo(HttpStatus.OK) }
+        return username
+    }
+
+    @AfterEach
+    fun cleanup() {
+        jdbcTemplate.update("DELETE FROM sys_user WHERE username LIKE 'known_%' OR username LIKE 'victim_%'")
+    }
 
     private fun messageOf(username: String, password: String): Any? =
         TestAuthClient.loginResponse(restTemplate, username, password).body!!["message"]
