@@ -57,4 +57,6 @@ goldcage/
 
 ## 固定的版本
 
+管理后台的后端依赖由 Spring Boot 统一管理版本，`scaffold-system/pom.xml` 里另外覆盖了几个有安全更新的库。升级 Spring Boot 后，自带版本不低于覆盖的版本时，删掉对应的覆盖。前端依赖用 `npm audit --registry=https://registry.npmjs.org` 检查已知漏洞，国内镜像源不支持这个命令。
+
 Webtop 和 sing-box 已按多架构镜像摘要固定。`--pull` 只拉取指定内容。更新版本时请审核新摘要并同步修改 Dockerfile 或 Compose。ChatGPT 安装包按版本和 SHA256 固定。其他 apt 软件包和命令行工具的版本仍可能随时间更新。

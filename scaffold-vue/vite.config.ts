@@ -11,6 +11,14 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // 这几个库占首屏脚本的八成，很少升级。单独成包后，更新后台时浏览器只需重新下载剩下的部分
+        manualChunks: { vue: ['vue', 'vue-router'], motion: ['gsap', 'gsap/Flip'] },
+      },
+    },
+  },
   server: {
     port: 5173,
     open: true,

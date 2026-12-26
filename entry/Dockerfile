@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # 全部桌面共用的网页入口，由 compose.admin.yaml 构建和启动
-FROM nginx:1.27-alpine
+FROM nginx:1.30-alpine
 RUN apk add --no-cache openssl
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY desktop.inc /etc/nginx/desktop.inc
