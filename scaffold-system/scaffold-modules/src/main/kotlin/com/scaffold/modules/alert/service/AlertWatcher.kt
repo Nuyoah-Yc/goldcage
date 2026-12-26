@@ -33,9 +33,11 @@ class AlertWatcher(
     @Value("\${scaffold.alert.interval:30s}") private val interval: Duration,
     @Value("\${scaffold.alert.confirm:90s}") private val confirm: Duration,
     @Value("\${scaffold.alert.recover:60s}") recover: Duration,
+    @Value("\${scaffold.db.timezone:Asia/Shanghai}") timeZone: String,
 ) : DisposableBean {
 
     private val tracker = AlertTracker(confirm, recover)
+    private val zone: ZoneId = ZoneId.of(timeZone.trim())
     private val lock = ReentrantLock()
 
     @Volatile
@@ -160,8 +162,11 @@ class AlertWatcher(
         startedAt = local(since)
     }
 
-    /** 与数据库会话时区一致，见 compose.admin.yaml。时间列只到秒并且四舍五入，先截断，否则「现在就发」会变成下一秒，晚一轮才发出。 */
-    private fun local(time: Instant): LocalDateTime = LocalDateTime.ofInstant(time, ZoneId.systemDefault()).truncatedTo(ChronoUnit.SECONDS)
+    /**
+     * 按数据库会话的时区写入：持续时间由数据库用当前时间相减得出，用程序所在电脑的时区会差几个小时。
+     * 时间列只到秒并且四舍五入，先截断，否则「现在就发」会变成下一秒，晚一轮才发出。
+     */
+    private fun local(time: Instant): LocalDateTime = LocalDateTime.ofInstant(time, zone).truncatedTo(ChronoUnit.SECONDS)
 
     override fun destroy() {
         thread?.interrupt()

@@ -14,6 +14,9 @@ import org.mockito.invocation.InvocationOnMock
 import org.springframework.dao.DataAccessResourceFailureException
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 /** 数据库断开时记录写不进去，仍要用上一次读到的设置发出通知，恢复后补一条记录。 */
 class DatabaseOutageTest {
@@ -36,7 +39,7 @@ class DatabaseOutageTest {
         if (call.method.name == "send") sent += call.getArgument<String>(1)
         null
     }
-    private val watcher = AlertWatcher(inspector, mapper, notifier, Duration.ZERO, Duration.ofSeconds(90), Duration.ofSeconds(60))
+    private val watcher = AlertWatcher(inspector, mapper, notifier, Duration.ZERO, Duration.ofSeconds(90), Duration.ofSeconds(60), "Pacific/Chatham")
     private val start: Instant = Instant.now()
 
     private fun at(seconds: Long) = watcher.check(start.plusSeconds(seconds))
@@ -56,7 +59,10 @@ class DatabaseOutageTest {
         down = false
         at(180)
         assertThat(inserted.single().kind).isEqualTo("database")
-        assertThat(inserted.single().resolvedAt).isNotNull()
+        // 时间按数据库的时区写入，与运行程序的电脑在哪个时区无关；特意选一个不会与真实电脑相同的时区
+        val chatham = ZoneId.of("Pacific/Chatham")
+        assertThat(inserted.single().startedAt).isEqualTo(LocalDateTime.ofInstant(start.plusSeconds(30), chatham).truncatedTo(ChronoUnit.SECONDS))
+        assertThat(inserted.single().resolvedAt).isEqualTo(LocalDateTime.ofInstant(start.plusSeconds(180), chatham).truncatedTo(ChronoUnit.SECONDS))
         at(210)
         assertThat(inserted).hasSize(1)
     }
