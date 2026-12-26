@@ -43,6 +43,8 @@ class MonitorStatsApiTest {
 
     @Test
     fun operStatsReturnOverviewAndFullSeries() {
+        // 统计的是全部日志：其他测试留下的大量快请求会拉低 P95，结果随执行顺序和机器快慢变化，所以先清空
+        jdbc.update("DELETE FROM sys_oper_log")
         insertOper(0, 1, 40)
         insertOper(0, 0, 900)
         val headers = bearerHeaders(login("admin"))
