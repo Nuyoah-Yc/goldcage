@@ -55,6 +55,16 @@ jobs:
           java-version: 25
           cache: maven
       - run: bash mvnw -B -ntp verify
+      # 完整日志要登录 GitHub 才能看；把失败的测试和原因写成注解，在检查页面上直接可见。GitHub 每一步最多显示 10 条
+      - name: 列出失败的测试
+        if: failure()
+        run: |
+          find . -path '*/surefire-reports/*.txt' -exec awk '
+            FNR == 1 { if (text) print "::error::" text; text = "" }
+            /<<< (FAILURE|ERROR)!$/ { if (text) print "::error::" text; text = $0; lines = 0; next }
+            text && NF && lines < 8 { gsub(/%/, "%25"); text = text "%0A" $0; lines++ }
+            END { if (text) print "::error::" text }
+          ' {} + | head -n 9
 
   frontend:
     name: 管理后台前端
