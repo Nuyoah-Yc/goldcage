@@ -11,6 +11,9 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+      # 默认要等 60 秒：Redis 断开时每个请求都会卡住，页面看起来像死机
+      timeout: 5s
+      connect-timeout: 3s
 
 springdoc:
   api-docs:
