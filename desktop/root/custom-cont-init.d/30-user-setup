@@ -35,6 +35,17 @@ EOF
     [ -e "$path" ] || continue
     chown -hR -P --from=root "$U:$U" "$path" || runuser -u "$U" -- test -w "$path"
   done
+  # 3) 没有单独挂载的工作目录放进用户数据卷，否则文件会留在容器里，重建后丢失。
+  #    网页管理后台的桌面只挂一个数据卷；启动脚本分别挂载了这几个目录，保持原样。
+  for path in /skills /workspace/Desktop /workspace/Downloads /workspace/code; do
+    if [ -L "$path" ] || mountpoint -q "$path"; then continue; fi
+    runuser -u "$U" -- mkdir -p "$H$path"
+    if rmdir "$path"; then
+      ln -s "$H$path" "$path"
+    else
+      echo "[init] $path 里已有文件，没有移到数据卷" >&2
+    fi
+  done
   # 复用更新器的下载、安装与版本检查。首次安装失败也要完成其他桌面设置。
   cli_status=0
   /usr/local/bin/box-update --ensure-cli || {
@@ -49,10 +60,10 @@ fi
 grep -q '.local/bin' "$H/.bashrc" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$H/.bashrc"
 grep -q '.local/bin' "$H/.profile" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$H/.profile"
 
-# 3) 每次启动都更新持久卷里的启动器，保持 Chrome / Claude 自带的沙箱。
+# 4) 每次启动都更新持久卷里的启动器，保持 Chrome / Claude 自带的沙箱。
 /usr/local/bin/box-launchers || { echo "[init] 生成桌面启动器失败" >&2; exit 1; }
 
-# 4) 自启动。可用独立 Compose secret 初始化并解锁登录钥匙环，口令不进入桌面文件和进程参数。
+# 5) 自启动。可用独立 Compose secret 初始化并解锁登录钥匙环，口令不进入桌面文件和进程参数。
 mkdir -p "$H/.config/autostart"
 # 旧版本用过带项目名的文件名，换成通用名字
 rm -f "$H/.config/autostart/claudebox-keyring.desktop" "$H/.config/autostart/claudebox-trust-launchers.desktop" \
@@ -79,14 +90,14 @@ EOF
 # 移除后台 fcitx5 自启动（避免东亚输入法进程特征；Mac 宿主机输入法可直接经 Selkies 输入中文）
 rm -f "$H/.config/autostart/org.fcitx.Fcitx5.desktop"
 
-# 5) 应用和面板按 GDK_SCALE / QT_SCALE_FACTOR（.env 的 BOX_SCALE）缩放。X11 下的窗口标题栏和光标
+# 6) 应用和面板按 GDK_SCALE / QT_SCALE_FACTOR（.env 的 BOX_SCALE）缩放。X11 下的窗口标题栏和光标
 #    不读这两个变量，单独按倍率设置。标题栏的高度和按钮大小由标题字体决定。
 SCALE="${GDK_SCALE:-2}"
 kwriteconfig6 --file "$H/.config/kcminputrc" --group Mouse --key cursorSize "$(awk -v s="$SCALE" 'BEGIN { printf "%d", 24 * s }')"
 kwriteconfig6 --file "$H/.config/kdeglobals" --group WM --key activeFont \
   "Noto Sans,$(awk -v s="$SCALE" 'BEGIN { printf "%d", 10 * s }'),-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
 
-# 5b) 锁定 Chrome Accept-Language 为 en-US,en，清除账号同步带进来的 zh-CN 语言项
+# 6b) 锁定 Chrome Accept-Language 为 en-US,en，清除账号同步带进来的 zh-CN 语言项
 CHROME_PREFS="$H/.config/google-chrome/Default/Preferences"
 if [ -f "$CHROME_PREFS" ] && command -v jq >/dev/null 2>&1; then
   tmp_prefs="$(mktemp)"

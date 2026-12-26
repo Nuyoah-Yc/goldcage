@@ -33,7 +33,7 @@ const val LABEL_HELPER = "goldcage.desktop.helper"
  * 桌面数据的备份与恢复。每份备份是一个独立目录，每个数据卷对应其中一个 `.tar.gz`，说明写在 [MANIFEST] 里。
  * 备份的清单以这些目录为准，不存数据库：数据库或 Docker 重装后，把目录放回来就能继续使用。
  *
- * 只处理数据卷。宿主机目录由用户自己管理，既不备份，也绝不清空。
+ * 旧版的备份按目录分成几份，恢复时一并放进同一个数据卷。
  */
 @Component
 class DesktopBackups(
@@ -82,15 +82,16 @@ class DesktopBackups(
      * 保存 [instance] 的全部数据卷。调用前应先停止桌面。
      * 先写到临时目录，全部完成才改成正式名字，中途失败或断电不会留下看起来可用的半份备份。
      */
-    fun save(instance: DesktopInstance, remark: String?, operatorName: String, progress: (String) -> Unit): BackupManifest {
-        val volumes = volumesOf(instance)
-        if (volumes.isEmpty()) throw EngineException("这台桌面的数据都在宿主机目录里，请直接备份这些目录")
+    fun save(instance: DesktopInstance, image: String, remark: String?, operatorName: String, progress: (String) -> Unit): BackupManifest {
+        val volumes = instance.volumes()
         val now = LocalDateTime.now()
         val key = "${now.format(KEY_TIME)}-${instance.instanceKey}"
         val partial = root.resolve("$PARTIAL${instance.instanceKey}")
         try {
             prepare(partial)
-            val files = withHelper(instance, volumes) { helper ->
+            val mounts = volumes.map { (target, volume) -> MountSpec(volume, target) }
+            // 只读取，不会启动这个容器
+            val files = withHelper(instance, image, mounts, listOf("true")) { helper ->
                 volumes.keys.map { target ->
                     val name = fileName(target)
                     val size = engine.openArchive(helper, target).use { source ->
@@ -101,7 +102,7 @@ class DesktopBackups(
             }
             val manifest = BackupManifest(
                 key = key, desktopKey = instance.instanceKey, desktopName = instance.instanceName, owner = instance.createBy.orEmpty(),
-                operator = operatorName, createdAt = now.format(DISPLAY_TIME), remark = remark, image = instance.image,
+                operator = operatorName, createdAt = now.format(DISPLAY_TIME), remark = remark, image = image,
                 keyringPassword = instance.keyringPassword, files = files,
             )
             write { json.writerWithDefaultPrettyPrinter().writeValue(partial.resolve(MANIFEST).toFile(), manifest) }
@@ -143,19 +144,48 @@ class DesktopBackups(
     }
 
     /** 用 [backup] 覆盖 [instance] 的数据卷：先清空，再解压。调用前应先停止桌面并 [verify]。 */
-    fun load(instance: DesktopInstance, backup: BackupManifest, progress: (String) -> Unit) {
-        val volumes = volumesOf(instance).filterKeys { target -> backup.files.any { it.target == target } }
-        if (volumes.isEmpty()) throw EngineException("备份里的目录在这台桌面上都是宿主机目录，没有可以恢复的数据卷")
-        withHelper(instance, volumes) { helper ->
+    fun load(instance: DesktopInstance, image: String, backup: BackupManifest, progress: (String) -> Unit) {
+        val wipe = buildString {
+            append("find ${MountTarget.HOME} -mindepth 1 -delete")
+            // 解压要求上级目录已经存在，旧版备份中 /workspace 下的几个目录需要它
+            if (backup.files.any { it.target.startsWith("/workspace/") }) append(" && install -d -o 1000 -g 1000 ${MountTarget.HOME}/workspace")
+        }
+        withHelper(instance, image, listOf(MountSpec(instance.dataVolume, MountTarget.HOME)), listOf("sh", "-c", wipe)) { helper ->
             progress("正在清空原有数据")
-            if (engine.runHelper(helper, WIPE_TIMEOUT) != 0) throw EngineException("原有数据没有清空，可能有其他容器正在使用这些数据卷")
-            for (target in volumes.keys) {
+            if (engine.runHelper(helper, WIPE_TIMEOUT) != 0) throw EngineException("原有数据没有清空，可能有其他容器正在使用数据卷 ${instance.dataVolume}")
+            for (target in backup.files.map { it.target }) {
                 progress("正在恢复${label(target)}")
                 val file = root.resolve(backup.key).resolve(fileName(target))
                 // 引擎能直接解压 gzip，原样发送比先解压再传快得多
                 ProgressStream(Files.newInputStream(file)) { bytes -> progress("正在恢复${label(target)} ${readableSize(bytes)}") }.use { input ->
-                    engine.extractArchive(helper, target.substringBeforeLast('/').ifEmpty { "/" }, input)
+                    engine.extractArchive(helper, parentInVolume(target), input)
                 }
+            }
+        }
+    }
+
+    // ── 合并旧目录 ──
+
+    /**
+     * 把原来分开存放的目录复制进数据卷，之后桌面只挂这一个。原来的数据卷和宿主机目录保持不变。
+     * 调用前应先删除桌面的容器；中途失败可以重来，已复制的内容会被重新覆盖。
+     */
+    fun merge(instance: DesktopInstance, image: String) {
+        val imports = instance.imports().entries.toList()
+        val mounts = imports.mapIndexed { index, item -> MountSpec(item.value, "/import/$index") } + MountSpec(instance.dataVolume, "/data")
+        val script = buildString {
+            // 中间的 workspace 目录也要归桌面用户，否则在里面建不了新目录
+            append("set -e\ninstall -d -o 1000 -g 1000 /data/workspace\n")
+            imports.forEachIndexed { index, item ->
+                val directory = "/data" + inVolume(item.key).removePrefix(MountTarget.HOME)
+                append("install -d '$directory'\ncp -a /import/$index/. '$directory/'\n")
+                // Docker Desktop 上宿主机目录里的文件都显示为 root 所有，桌面用户要能改写；数据卷里的文件保持原样
+                append(if (isVolumeName(item.value)) "chown 1000:1000 '$directory'\n" else "chown -hR 1000:1000 '$directory'\n")
+            }
+        }
+        withHelper(instance, image, mounts, listOf("sh", "-c", script)) { helper ->
+            if (engine.runHelper(helper, MERGE_TIMEOUT) != 0) {
+                throw EngineException("原来的目录没有合并成功，原有文件没有改动：${engine.logs(helper, 3).lines().lastOrNull { it.isNotBlank() } ?: "没有日志输出"}")
             }
         }
     }
@@ -172,15 +202,10 @@ class DesktopBackups(
 
     // ── 辅助 ──
 
-    /** 用桌面自己的镜像创建临时容器并挂上数据卷。它的启动命令是清空这些数据卷，只有恢复时才会启动。 */
-    private fun <T> withHelper(instance: DesktopInstance, volumes: Map<String, String>, block: (String) -> T): T {
+    /** 用桌面镜像创建一个不联网的临时容器来读写数据卷；是否启动由 [block] 决定，结束后删除。 */
+    private fun <T> withHelper(instance: DesktopInstance, image: String, mounts: List<MountSpec>, command: List<String>, block: (String) -> T): T {
         engine.list(mapOf(LABEL_HELPER to instance.instanceKey)).forEach { engine.remove(it.id) }
-        val helper = engine.createHelper(
-            instance.image,
-            listOf("find") + volumes.keys + listOf("-mindepth", "1", "-delete"),
-            volumes.map { (target, source) -> MountSpec(source, target) },
-            mapOf(LABEL_HELPER to instance.instanceKey),
-        )
+        val helper = engine.createHelper(image, command, mounts, mapOf(LABEL_HELPER to instance.instanceKey))
         try {
             return block(helper)
         } finally {
@@ -254,6 +279,7 @@ class DesktopBackups(
         private const val PROGRESS_NANOS = 1_000_000_000L
         private const val MIN_FREE_BYTES = 1L shl 30
         private val WIPE_TIMEOUT: Duration = Duration.ofMinutes(10)
+        private val MERGE_TIMEOUT: Duration = Duration.ofHours(1)
         private val KEY = Regex("\\d{8}-\\d{6}-[0-9a-f]{12}")
         private val KEY_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
         private val DISPLAY_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
@@ -266,8 +292,11 @@ class DesktopBackups(
 
         fun label(target: String): String = LABELS[target] ?: target
 
-        /** 存在数据卷里的目录：容器内路径 → 数据卷名。 */
-        fun volumesOf(instance: DesktopInstance): Map<String, String> = instance.sources().filterValues(::isVolumeName)
+        /** 桌面内路径在数据卷里的位置，与桌面镜像 30-user-setup 建立的链接一致。 */
+        internal fun inVolume(target: String): String = if (target == MountTarget.HOME) target else MountTarget.HOME + target
+
+        /** 压缩包里带有目录自身的名字，所以解压到它的上一级。 */
+        private fun parentInVolume(target: String): String = inVolume(target).substringBeforeLast('/').ifEmpty { "/" }
 
         /** 文件名由容器内路径得出，不使用说明文件里的名字，避免被改动后读到别处。 */
         internal fun fileName(target: String): String = target.trim('/').replace('/', '-') + ".tar.gz"

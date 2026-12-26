@@ -65,7 +65,6 @@ export interface DesktopRow {
   /** 桌面名称 */
   name: string
   remark: string | null
-  image: string
   hostname: string
   timezone: string
   pageTitle: string
@@ -89,11 +88,10 @@ export interface DesktopRow {
   hostAccess: boolean
   microphone: boolean
   webcam: boolean
-  homeSource: string
-  skillsSource: string
-  desktopSource: string
-  downloadsSource: string
-  codeSource: string
+  /** 保存这台桌面全部文件的数据卷 */
+  dataVolume: string
+  /** 等待合并进数据卷的旧目录，每行一个；重建容器后为空 */
+  importSources: string | null
   /** 接入的 Compose 项目；按数据库配置重建后为空 */
   composeProject: string | null
   createBy: string
@@ -105,7 +103,6 @@ export interface DesktopRow {
 export interface DesktopWriteRequest {
   name?: string
   remark?: string
-  image?: string
   hostname?: string
   timezone?: string
   pageTitle?: string
@@ -129,18 +126,17 @@ export interface DesktopWriteRequest {
   hostAccess?: boolean
   microphone?: boolean
   webcam?: boolean
-  homeSource?: string
-  skillsSource?: string
-  desktopSource?: string
-  downloadsSource?: string
-  codeSource?: string
+  /** 继续使用已删除桌面保留下来的数据（仅新增） */
+  retained?: number
   start?: boolean
 }
 
 export interface DesktopOptions {
-  images: Array<{ name: string; sizeBytes: number; createdAt: string }>
+  /** 全部桌面共用的镜像；available 为 false 表示本机还没有构建 */
+  image: { name: string; available: boolean }
+  /** 删除桌面时保留、可以继续使用的数据；id 为原来的桌面 */
+  retained: Array<{ id: number; name: string; volume: string }>
   defaults: {
-    image: string | null
     hostname: string
     timezone: string
     scale: number

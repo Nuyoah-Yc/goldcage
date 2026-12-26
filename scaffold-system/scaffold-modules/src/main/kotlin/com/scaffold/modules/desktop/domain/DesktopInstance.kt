@@ -1,5 +1,6 @@
 package com.scaffold.modules.desktop.domain
 
+import com.scaffold.modules.desktop.engine.isVolumeName
 import java.math.BigDecimal
 
 /** 上游代理类型的取值。 */
@@ -10,13 +11,14 @@ object ProxyType {
     val ALL = listOf(SOCKS5, HTTP, DIRECT)
 }
 
-/** 桌面内可以指定存放位置的目录。 */
+/** 桌面内保存文件的目录。数据卷挂在 [HOME]，其余几个由桌面镜像链接到它下面的同名目录，如 /config/workspace/code。 */
 object MountTarget {
     const val HOME = "/config"
     const val SKILLS = "/skills"
     const val DESKTOP = "/workspace/Desktop"
     const val DOWNLOADS = "/workspace/Downloads"
     const val CODE = "/workspace/code"
+    val OTHERS = listOf(SKILLS, DESKTOP, DOWNLOADS, CODE)
 }
 
 /** desktop_instance 表的一行，字段含义见建表脚本的列注释。含密码，不能直接返回给前端。 */
@@ -25,7 +27,6 @@ class DesktopInstance {
     var instanceKey: String = ""
     var instanceName: String = ""
     var remark: String? = null
-    var image: String = ""
     var hostname: String = ""
     var timezone: String = ""
     var pageTitle: String = "Desktop"
@@ -47,23 +48,19 @@ class DesktopInstance {
     var hostAccess: Boolean = false
     var microphone: Boolean = false
     var webcam: Boolean = false
-    var homeSource: String = ""
-    var skillsSource: String = ""
-    var desktopSource: String = ""
-    var downloadsSource: String = ""
-    var codeSource: String = ""
+    var dataVolume: String = ""
+    var importSources: String? = null
     var composeProject: String? = null
     var appliedHash: String? = null
     var desiredRunning: Boolean = false
     var lastError: String? = null
     var createBy: String? = null
 
-    /** 容器内路径 → 存放位置（数据卷名或宿主机目录）。 */
-    fun sources(): Map<String, String> = linkedMapOf(
-        MountTarget.HOME to homeSource,
-        MountTarget.SKILLS to skillsSource,
-        MountTarget.DESKTOP to desktopSource,
-        MountTarget.DOWNLOADS to downloadsSource,
-        MountTarget.CODE to codeSource,
-    )
+    /** 等待合并进数据卷的旧目录：桌面内路径 → 原来的数据卷名或宿主机目录。 */
+    fun imports(): Map<String, String> = importSources.orEmpty().lines().filter { it.isNotBlank() }
+        .associateTo(linkedMapOf()) { it.substringBefore('=') to it.substringAfter('=') }
+        .filterKeys { it == MountTarget.HOME || it in MountTarget.OTHERS }
+
+    /** 属于这台桌面的数据卷：桌面内路径 → 数据卷名。没有待合并的旧目录时只有一个。 */
+    fun volumes(): Map<String, String> = linkedMapOf(MountTarget.HOME to dataVolume) + imports().filterValues(::isVolumeName)
 }

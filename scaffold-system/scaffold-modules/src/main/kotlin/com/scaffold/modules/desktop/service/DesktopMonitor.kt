@@ -32,6 +32,12 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
+/** 桌面镜像都带有这个标签，见 `desktop/Dockerfile`。 */
+private const val IMAGE_LABEL = "org.opencontainers.image.title"
+private const val IMAGE_TITLE = "GoldCage"
+
+const val PARAM_DESKTOP_IMAGE = "desktop.image.default"
+const val DEFAULT_DESKTOP_IMAGE = "goldcage-desktop:3"
 const val PARAM_GATEWAY_IMAGE = "desktop.image.gateway"
 const val DEFAULT_GATEWAY_IMAGE = "ghcr.io/sagernet/sing-box@sha256:bdb4ba8d3e1c1bd045600a68e9c87b2fb1e542b97685f7dfe477dabf3934cd01"
 
@@ -126,20 +132,29 @@ class DesktopMonitor(
         return composeContainers(engine.list(mapOf(COMPOSE_PROJECT to project)))
     }
 
+    /** 全部桌面共用的镜像。 */
+    fun desktopImage(): String = params.text(PARAM_DESKTOP_IMAGE)?.trim() ?: DEFAULT_DESKTOP_IMAGE
+
+    /** 只允许本项目构建的镜像：其他镜像没有登录保护和隔离设置。 */
+    fun isDesktopImage(image: String): Boolean = engine.images().any { image in it.tags && it.labels[IMAGE_LABEL] == IMAGE_TITLE }
+
     fun gatewayImage(): String = params.text(PARAM_GATEWAY_IMAGE)?.trim() ?: DEFAULT_GATEWAY_IMAGE
+
+    fun fingerprint(instance: DesktopInstance): String = specs.fingerprint(instance, desktopImage(), gatewayImage())
 
     private fun refresh() = refreshLock.withLock {
         lock.withLock { dirty = false }
         val at = Instant.now()
         current = try {
             val info = engine.info()
+            val desktopImage = desktopImage()
             val gatewayImage = gatewayImage()
-            val images = HashMap<String, String?>()
+            val desktopImageId = engine.imageId(desktopImage)
             val live = HashSet<String>()
             val views = mapper.selectAll().map { instance ->
                 val containers = containersOf(instance)
                 containers.all.filter { it.running }.mapTo(live) { it.id }
-                viewOf(instance, containers, gatewayImage, info.cpus) { image -> images.getOrPut(image) { engine.imageId(image) } }
+                viewOf(instance, containers, specs.fingerprint(instance, desktopImage, gatewayImage), desktopImageId, info.cpus)
             }
             syncMeters(live)
             RuntimeSnapshot(EngineView(true, null, info.version, info.cpus, info.memoryBytes), views, at)
@@ -160,9 +175,9 @@ class DesktopMonitor(
     private fun viewOf(
         instance: DesktopInstance,
         containers: DesktopContainers,
-        gatewayImage: String,
+        fingerprint: String,
+        desktopImageId: String?,
         cpus: Int,
-        imageId: (String) -> String?,
     ): RuntimeView {
         val operation = operations[instance.id]
         val resolved = resolveStatus(containers)
@@ -175,8 +190,8 @@ class DesktopMonitor(
             error = instance.lastError.takeIf { operation == null },
             warning = warnings[instance.id].takeIf { resolved.status == DesktopStatus.RUNNING },
             startedAt = desktop?.takeIf { it.running }?.startedAt,
-            pendingRestart = created && instance.appliedHash != specs.fingerprint(instance, gatewayImage),
-            imageOutdated = created && imageId(instance.image)?.let { it != desktop?.imageId } == true,
+            pendingRestart = created && instance.appliedHash != fingerprint,
+            imageOutdated = created && desktopImageId != null && desktopImageId != desktop?.imageId,
             gateway = containers.gateway?.let(::containerView),
             desktop = desktop?.let(::containerView),
             usage = usageOf(instance, containers, cpus),

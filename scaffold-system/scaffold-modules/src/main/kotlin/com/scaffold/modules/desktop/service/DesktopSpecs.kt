@@ -2,6 +2,7 @@ package com.scaffold.modules.desktop.service
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.scaffold.modules.desktop.domain.DesktopInstance
+import com.scaffold.modules.desktop.domain.MountTarget
 import com.scaffold.modules.desktop.domain.ProxyType
 import com.scaffold.modules.desktop.engine.ContainerFile
 import com.scaffold.modules.desktop.engine.ContainerSpec
@@ -82,13 +83,13 @@ class DesktopSpecs {
     }
 
     /** [maskDmi] 为 true 时用内存盘盖住宿主机的硬件信息目录，由桌面镜像写入随机生成的机型。 */
-    fun desktop(instance: DesktopInstance, gatewayId: String, maskDmi: Boolean): ContainerSpec = ContainerSpec(
+    fun desktop(instance: DesktopInstance, desktopImage: String, gatewayId: String, maskDmi: Boolean): ContainerSpec = ContainerSpec(
         name = "goldcage-${instance.instanceKey}-desktop",
-        image = instance.image,
+        image = desktopImage,
         env = desktopEnv(instance),
         labels = labels(instance, ROLE_DESKTOP),
         networkMode = "container:$gatewayId",
-        mounts = instance.sources().map { (target, source) -> MountSpec(source, target) },
+        mounts = listOf(MountSpec(instance.dataVolume, MountTarget.HOME)),
         tmpfs = if (maskDmi) mapOf(DMI_DIRECTORY to "size=1m,mode=0755") else emptyMap(),
         shmBytes = 2L shl 30,
         memoryBytes = instance.memoryMb.toLong() shl 20,
@@ -196,8 +197,8 @@ class DesktopSpecs {
     }
 
     /** 影响容器的全部配置的摘要：与容器创建时记录的不同，说明需要重建容器才能生效。 */
-    fun fingerprint(instance: DesktopInstance, gatewayImage: String): String {
-        val specs = listOf(gateway(instance, gatewayImage), desktop(instance, "gateway", maskDmi = false))
+    fun fingerprint(instance: DesktopInstance, desktopImage: String, gatewayImage: String): String {
+        val specs = listOf(gateway(instance, gatewayImage), desktop(instance, desktopImage, "gateway", maskDmi = false))
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(specs.toString().toByteArray()))
     }
 

@@ -28,7 +28,7 @@ class DesktopSpecsTest {
 
     @Test
     fun desktopContainerHasNoExtraPrivileges() {
-        val spec = specs.desktop(sampleInstance().apply { cpuLimit = BigDecimal("1.5") }, "gateway-id", maskDmi = true)
+        val spec = specs.desktop(sampleInstance().apply { cpuLimit = BigDecimal("1.5") }, "desktop:1", "gateway-id", maskDmi = true)
 
         assertThat(spec.networkMode).isEqualTo("container:gateway-id")
         assertThat(spec.capAdd).isEmpty()
@@ -38,13 +38,13 @@ class DesktopSpecsTest {
         assertThat(spec.memoryBytes).isEqualTo(6144L * 1024 * 1024)
         assertThat(spec.nanoCpus).isEqualTo(1_500_000_000)
         assertThat(spec.tmpfs).containsOnlyKeys("/sys/devices/virtual/dmi/id")
-        assertThat(spec.mounts.map { it.target }).containsExactly("/config", "/skills", "/workspace/Desktop", "/workspace/Downloads", "/workspace/code")
+        assertThat(spec.mounts.map { it.target }).containsExactly("/config")
         assertThat(spec.env).containsEntry("CUSTOM_USER", "desktop").containsEntry("PASSWORD", "sample-password-0001").containsEntry("SELKIES_ENABLE_BASIC_AUTH", "true")
     }
 
     @Test
     fun originsFollowTheListeningScope() {
-        fun origins(change: DesktopInstance.() -> Unit) = specs.desktop(sampleInstance().apply(change), "g", false).env["SELKIES_ALLOWED_ORIGINS"]
+        fun origins(change: DesktopInstance.() -> Unit) = specs.desktop(sampleInstance().apply(change), "desktop:1", "g", false).env["SELKIES_ALLOWED_ORIGINS"]
 
         assertThat(origins { }).isEqualTo("http://127.0.0.1:3100,http://localhost:3100")
         assertThat(origins { lanAccess = true }).isEmpty()
@@ -83,21 +83,22 @@ class DesktopSpecsTest {
 
     @Test
     fun keyringPasswordIsPassedAsAFileInsteadOfTheEnvironment() {
-        val spec = specs.desktop(sampleInstance().apply { keyringPassword = "keyring-secret" }, "g", false)
+        val spec = specs.desktop(sampleInstance().apply { keyringPassword = "keyring-secret" }, "desktop:1", "g", false)
 
         assertThat(spec.files.single().path).isEqualTo("/run/secrets/desktop_keyring")
         assertThat(spec.files.single().content).isEqualTo("keyring-secret")
         assertThat(spec.env.values).doesNotContain("keyring-secret")
-        assertThat(specs.desktop(sampleInstance(), "g", false).files).isEmpty()
+        assertThat(specs.desktop(sampleInstance(), "desktop:1", "g", false).files).isEmpty()
     }
 
     @Test
     fun fingerprintChangesOnlyWhenContainersAreAffected() {
-        val base = specs.fingerprint(sampleInstance(), "gateway:1")
+        val base = specs.fingerprint(sampleInstance(), "desktop:1", "gateway:1")
 
-        assertThat(specs.fingerprint(sampleInstance().apply { remark = "改备注"; instanceName = "改名" }, "gateway:1")).isEqualTo(base)
+        assertThat(specs.fingerprint(sampleInstance().apply { remark = "改备注"; instanceName = "改名" }, "desktop:1", "gateway:1")).isEqualTo(base)
         val changes = listOf<DesktopInstance.() -> Unit>({ memoryMb = 8192 }, { httpPort = 3200 }, { proxyPort = 1080 }, { loginPassword = "another-password-01" }, { hostAccess = true })
-        assertThat(changes.map { specs.fingerprint(sampleInstance().apply(it), "gateway:1") } + specs.fingerprint(sampleInstance(), "gateway:2"))
+        assertThat(changes.map { specs.fingerprint(sampleInstance().apply(it), "desktop:1", "gateway:1") } +
+            specs.fingerprint(sampleInstance(), "desktop:1", "gateway:2") + specs.fingerprint(sampleInstance(), "desktop:2", "gateway:1"))
             .doesNotContain(base).doesNotHaveDuplicates()
     }
 

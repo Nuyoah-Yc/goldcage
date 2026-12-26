@@ -228,7 +228,7 @@ const usageText = (row: DesktopRow) => runtimeOf(row)?.usage ?? null
 
     <template #cell-name="{ row }">
       <button type="button" class="link-btn" @click="detailId = row.id">{{ row.name }}</button>
-      <div class="cell-sub">{{ row.hostname }} · {{ row.image }}</div>
+      <div class="cell-sub">{{ row.hostname }}</div>
     </template>
     <template #cell-status="{ row }">
       <StatusBadge :status="statusOf(row)" />

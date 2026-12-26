@@ -36,7 +36,7 @@ async function adopt(item: AdoptionCandidate) {
 
 <template>
   <Modal :open="open" title="接入已有桌面" sub="把用启动脚本创建的桌面登记到数据库，之后都在这里管理。" :width="620" @close="emit('close')">
-    <p class="desk-hint">端口、登录密码、代理、数据卷等配置从正在使用的容器中读取，桌面不会中断。以后修改配置并重启时才会重建容器，数据保持不变。</p>
+    <p class="desk-hint">端口、登录密码、代理、数据卷等配置从正在使用的容器中读取，桌面不会中断。以后修改配置并重启时才会重建容器，原来分开存放的目录会合并进同一个数据卷，原有文件不会删除。</p>
     <ul v-if="candidates.length" class="adopt-list">
       <li v-for="item in candidates" :key="item.project" class="adopt-item">
         <div class="adopt-info">

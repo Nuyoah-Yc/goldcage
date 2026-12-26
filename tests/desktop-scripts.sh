@@ -57,6 +57,24 @@ test -f "$T/work/keep"
 LAB_DIR="$T/session" bash "$lab" stop
 test ! -e "$T/session"
 
+# 没有单独挂载的工作目录要链接到用户数据卷，已挂载或已有文件的保持原样；重复执行结果不变。
+mkdir -p "$T"/links/{skills,workspace/{Desktop,Downloads,code}}
+touch "$T/links/workspace/Downloads/keep"
+mock mountpoint '[ "$2" = "$T/links/workspace/code" ]'
+mock runuser 'shift 3; exec "$@"'
+{ echo "set -e; U=abc; H=$T/links/config"; sed -n '/^  for path in \/skills /,/^  done$/p' "$init/30-user-setup"; } |
+  sed "s| /skills | $T/links/skills |;s| /workspace/| $T/links/workspace/|g;s|\$H\$path|\$H\${path#$T/links}|g" > "$T/link-dirs"
+grep -q 'ln -s' "$T/link-dirs"
+bash "$T/link-dirs" 2> "$T/output"
+grep -q 'workspace/Downloads 里已有文件' "$T/output"
+bash "$T/link-dirs" 2>/dev/null
+test "$(readlink "$T/links/skills")" = "$T/links/config/skills"
+test "$(readlink "$T/links/workspace/Desktop")" = "$T/links/config/workspace/Desktop"
+test -d "$T/links/config/workspace/Desktop"
+test ! -L "$T/links/workspace/code"
+test -f "$T/links/workspace/Downloads/keep"
+rm "$T/bin/mountpoint" "$T/bin/runuser"
+
 # 历史 printf %q 文件和普通文本应能复用，值不会被 shell 执行。
 sed -e "s|/config|$T/config|g;s|/run/desktop|$T/run/desktop|g;s|/etc/machine-id|$T/etc/machine-id|g" \
     -e "s|/var/lib/dbus|$T/dbus|g;s|/sys/devices/virtual/dmi/id|$T/fake-dmi|g" "$init/10-identity" > "$T/identity"

@@ -39,10 +39,6 @@ import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.GZIPInputStream
 import kotlin.concurrent.withLock
 
-/** 桌面镜像都带有这个标签，见 `desktop/Dockerfile`。 */
-private const val IMAGE_LABEL = "org.opencontainers.image.title"
-private const val IMAGE_TITLE = "GoldCage"
-
 private const val DEFAULT_ORDER = "t.id DESC"
 private val SORTABLE = mapOf(
     "name" to "t.instance_name", "httpPort" to "t.http_port", "memoryMb" to "t.memory_mb", "createTime" to "t.create_time",
@@ -56,7 +52,6 @@ class DesktopService(
     private val monitor: DesktopMonitor,
     private val operator: DesktopOperator,
     private val backups: DesktopBackups,
-    private val specs: DesktopSpecs,
     private val params: ParamReader,
     private val passwordEncoder: PasswordEncoder,
 ) {
@@ -90,13 +85,13 @@ class DesktopService(
         }
         return excelOf(
             "远程桌面",
-            listOf("桌面名称", "状态", "主机名", "访问范围", "网页端口", "HTTPS 端口", "时区", "内存上限（MB）", "上游代理", "镜像", "创建人", "创建时间", "备注"),
+            listOf("桌面名称", "状态", "主机名", "访问范围", "网页端口", "HTTPS 端口", "时区", "内存上限（MB）", "上游代理", "数据卷", "创建人", "创建时间", "备注"),
             rows.map { row ->
                 listOf(
                     row["name"], (runtime[numberAsLong(row["id"])]?.status ?: DesktopStatus.UNKNOWN).text, row["hostname"],
                     if (row["lanAccess"] == true) "局域网" else "仅本机", row["httpPort"], row["httpsPort"], row["timezone"], row["memoryMb"],
                     if (row["proxyType"] == ProxyType.DIRECT) "直连" else "${row["proxyType"]}://${row["proxyHost"]}:${row["proxyPort"]}",
-                    row["image"], row["createBy"], row["createTime"], row["remark"],
+                    row["dataVolume"], row["createBy"], row["createTime"], row["remark"],
                 )
             },
         )
@@ -108,17 +103,16 @@ class DesktopService(
     @DataScope
     fun stream(): SseEmitter = monitor.stream(DataScopeContext.current())
 
-    /** 新增表单的可选镜像与默认值；代理沿用最近一台可见的桌面，没有时取参数配置。 */
+    /** 新增表单的默认值、所用镜像和可以继续使用的旧数据；代理沿用最近一台可见的桌面，没有时取参数配置。 */
     @DataScope
     fun options(): Map<String, Any?> {
         val visible = mapper.selectVisibleIds(DataScopeContext.current()).toSet()
         val latest = mapper.selectAll().lastOrNull { it.id in visible }
-        val images = desktopImages()
-        val preferred = params.text("desktop.image.default")
+        val image = monitor.desktopImage()
         return mapOf(
-            "images" to images,
+            "image" to mapOf("name" to image, "available" to engineCall { monitor.isDesktopImage(image) }),
+            "retained" to retained().map { mapOf("id" to it.id, "name" to it.instanceName, "volume" to it.dataVolume) },
             "defaults" to mapOf(
-                "image" to (images.firstOrNull { it["name"] == preferred } ?: images.firstOrNull())?.get("name"),
                 "hostname" to DesktopRules.randomHostname(),
                 "timezone" to (latest?.timezone ?: "America/Los_Angeles"),
                 "scale" to (latest?.scale ?: 1),
@@ -137,6 +131,7 @@ class DesktopService(
 
     // ── 配置 ──
 
+    @DataScope
     fun create(request: DesktopWriteRequest): IdResponse {
         val row = DesktopInstance().apply {
             instanceKey = DesktopRules.randomKey()
@@ -144,20 +139,22 @@ class DesktopService(
             timezone = "America/Los_Angeles"
             memoryMb = params.int("desktop.memory.default", 6144)
             loginPassword = DesktopRules.randomPassword()
-            image = params.text("desktop.image.default").orEmpty()
             proxyHost = params.text("desktop.proxy.host")
             proxyPort = params.int("desktop.proxy.port", 7890)
-            // 卷名在桌面内的挂载信息里可见，所以用通用名字
-            homeSource = "desktop_config_$instanceKey"
-            skillsSource = "desktop_skills_$instanceKey"
-            desktopSource = "desktop_files_$instanceKey"
-            downloadsSource = "desktop_downloads_$instanceKey"
-            codeSource = "desktop_code_$instanceKey"
+            dataVolume = DesktopRules.volumeName(instanceKey)
+        }
+        request.retained?.let { id ->
+            val old = retained().firstOrNull { it.id == id } ?: throw BusinessException("保留的数据不存在，或已被其他桌面使用")
+            row.dataVolume = old.dataVolume
+            row.importSources = old.importSources
+            // 没有原来的钥匙环口令，保存的登录状态无法解锁
+            row.keyringPassword = old.keyringPassword
         }
         DesktopRules.merge(row, request)
         if (request.httpPort == null) row.httpPort = freePort(setOfNotNull(row.httpsPort))
         DesktopRules.validate(row)
-        requireDesktopImage(row.image)
+        val image = monitor.desktopImage()
+        if (!engineCall { monitor.isDesktopImage(image) }) throw BusinessException("本机没有桌面镜像 $image，请先在项目目录执行 docker build -t $image desktop")
         requireUnique(row)
         mapper.insert(row, currentUsername())
         monitor.touch()
@@ -169,14 +166,12 @@ class DesktopService(
     @DataScope
     fun update(id: Long, request: DesktopWriteRequest): Boolean {
         val row = requireVisible(id)
-        val image = row.image
         DesktopRules.merge(row, request)
         DesktopRules.validate(row)
-        if (row.image != image) requireDesktopImage(row.image)
         requireUnique(row)
         mapper.updateConfig(row, currentUsername())
         monitor.touch()
-        return row.appliedHash != specs.fingerprint(row, monitor.gatewayImage())
+        return row.appliedHash != monitor.fingerprint(row)
     }
 
     // ── 操作 ──
@@ -216,7 +211,7 @@ class DesktopService(
         val instance = requireVisible(id)
         val note = trimToNull(remark)
         if ((note?.length ?: 0) > 200) throw BusinessException("备注不能超过 200 个字符")
-        if (DesktopBackups.volumesOf(instance).isEmpty()) throw BusinessException("这台桌面的数据都在宿主机目录里，请直接备份这些目录")
+        if (instance.imports().values.any { !isVolumeName(it) }) throw BusinessException("这台桌面还有宿主机目录没有合并进数据卷，请先重启桌面再备份")
         val containers = engineCall { monitor.containersOf(instance) }
         if (containers.all.isEmpty() && instance.appliedHash == null) throw BusinessException("桌面还没有启动过，没有可以备份的数据")
         operator.backup(instance, note, currentUsername())
@@ -225,17 +220,7 @@ class DesktopService(
     @DataScope
     fun restore(id: Long, key: String?) {
         val instance = requireVisible(id)
-        val backup = requireBackup(key)
-        val targets = backup.files.map { it.target }.toSet()
-        val volumes = instance.sources().filter { (target, source) -> target in targets && isVolumeName(source) }.values
-        if (volumes.isEmpty()) throw BusinessException("备份里的目录在这台桌面上都是宿主机目录，没有可以恢复的数据卷")
-        // 恢复会清空数据卷，不能连带清掉别的桌面正在用的文件
-        for (other in mapper.selectAll().filter { it.id != id }) {
-            volumes.firstOrNull { it in other.sources().values }?.let {
-                throw BusinessException("数据卷 $it 同时被「${other.instanceName}」使用，恢复会覆盖它的文件，请先在编辑中改用单独的数据卷")
-            }
-        }
-        operator.restore(instance, backup)
+        operator.restore(instance, requireBackup(key))
     }
 
     @DataScope
@@ -329,22 +314,17 @@ class DesktopService(
             setOfNotNull(row.httpPort, row.httpsPort).firstOrNull { it in taken }?.let {
                 throw BusinessException("端口 $it 已分配给「${other.instanceName}」")
             }
-            if (other.homeSource.equals(row.homeSource, ignoreCase = true)) {
-                throw BusinessException("用户数据的存放位置已被「${other.instanceName}」使用，两台桌面不能共用")
-            }
+            if (other.dataVolume == row.dataVolume) throw BusinessException("数据卷 ${row.dataVolume} 已被「${other.instanceName}」使用，两台桌面不能共用")
         }
     }
 
-    private fun desktopImages(): List<Map<String, Any?>> = engineCall { engine.images() }
-        .filter { it.labels[IMAGE_LABEL] == IMAGE_TITLE }
-        .sortedByDescending { it.createdAt }
-        .flatMap { image -> image.tags.map { mapOf("name" to it, "sizeBytes" to image.sizeBytes, "createdAt" to image.createdAt) } }
-
-    /** 只允许本项目构建的镜像：其他镜像没有登录保护和隔离设置。 */
-    private fun requireDesktopImage(image: String) {
-        if (desktopImages().none { it["name"] == image }) {
-            throw BusinessException("本机没有桌面镜像 $image，请先在项目目录执行 docker build -t $image desktop")
-        }
+    /** 删除桌面时选择保留、现在还在的数据。 */
+    private fun retained(): List<DesktopInstance> {
+        val deleted = mapper.selectDeleted(DataScopeContext.current())
+        if (deleted.isEmpty()) return emptyList()
+        val volumes = engineCall { engine.volumes() }
+        // 同一个数据卷可能先后用于多台桌面，只取最近的一台；只移出管理的桌面，容器还在使用它的数据
+        return deleted.filter { it.dataVolume in volumes }.distinctBy { it.dataVolume }.filter { engineCall { monitor.containersOf(it) }.all.isEmpty() }
     }
 
     private fun freePort(reserved: Set<Int>): Int {

@@ -14,7 +14,6 @@ import com.scaffold.modules.desktop.domain.resolveStatus
 import com.scaffold.modules.desktop.engine.ContainerEngine
 import com.scaffold.modules.desktop.engine.ContainerSnapshot
 import com.scaffold.modules.desktop.engine.EngineException
-import com.scaffold.modules.desktop.engine.isVolumeName
 import com.scaffold.modules.desktop.mapper.DesktopMapper
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.DisposableBean
@@ -69,9 +68,9 @@ class DesktopOperator(
             removeContainers(instance, monitor.containersOf(instance))
         }
         if (scope == RemoveScope.DATA) {
-            // 代码、下载等目录可以和其他桌面共用同一个数据卷，还有桌面在用的必须留下
-            val shared = mapper.selectAll().filter { it.id != instance.id }.flatMap { it.sources().values }.toSet()
-            for (volume in instance.sources().values.filter { isVolumeName(it) && it !in shared }.distinct()) {
+            // 旧目录可能和其他桌面共用同一个数据卷，还有桌面在用的必须留下
+            val shared = mapper.selectAll().filter { it.id != instance.id }.flatMap { it.volumes().values }.toSet()
+            for (volume in instance.volumes().values.filter { it !in shared }.distinct()) {
                 monitor.step(operation, "正在删除数据卷 $volume")
                 engine.removeVolume(volume)
             }
@@ -85,7 +84,7 @@ class DesktopOperator(
     fun backup(instance: DesktopInstance, remark: String?, operatorName: String) = submit(instance, OperationKind.BACKUP) { operation ->
         val running = shutDown(operation, instance)
         val failure = try {
-            backups.save(instance, remark, operatorName) { progress(operation, it) }
+            backups.save(instance, monitor.desktopImage(), remark, operatorName) { progress(operation, it) }
             null
         } catch (ex: CancelledException) {
             throw ex
@@ -109,11 +108,11 @@ class DesktopOperator(
             val running = shutDown(operation, instance)
             mapper.updateDesired(instance.id, false)
             try {
-                backups.load(instance, backup) { progress(operation, it) }
+                backups.load(instance, monitor.desktopImage(), backup) { progress(operation, it) }
             } catch (ex: EngineException) {
                 throw EngineException("${ex.message}。桌面的数据可能不完整，请重新恢复后再启动", ex)
             }
-            mapper.updateKeyring(instance.id, backup.keyringPassword)
+            mapper.updateRestored(instance.id, backup.keyringPassword)
             if (running) bringUp(operation, instance.id, restart = false)
         }
     }
@@ -172,23 +171,31 @@ class DesktopOperator(
         monitor.warn(id, null)
 
         progress(operation, "正在检查镜像")
-        val desktopImage = engine.imageId(instance.image)
-            ?: throw EngineException("本机没有镜像 ${instance.image}，请先构建镜像，或在配置中换成已有的镜像")
+        val desktopImage = monitor.desktopImage()
+        val desktopImageId = engine.imageId(desktopImage)
+            ?: throw EngineException("本机没有桌面镜像 $desktopImage，请先在项目目录执行 docker build -t $desktopImage desktop")
+        if (!monitor.isDesktopImage(desktopImage)) throw EngineException("$desktopImage 不是本项目构建的桌面镜像，请检查参数 $PARAM_DESKTOP_IMAGE")
         val gatewayImage = monitor.gatewayImage()
         if (engine.imageId(gatewayImage) == null) {
             progress(operation, "正在拉取网关镜像")
             engine.pull(gatewayImage) { percent -> progress(operation, "正在拉取网关镜像 $percent%") }
         }
 
-        val hash = specs.fingerprint(instance, gatewayImage)
+        val hash = specs.fingerprint(instance, desktopImage, gatewayImage)
         var containers = monitor.containersOf(instance)
-        val reusable = containers.complete && instance.appliedHash == hash && containers.desktop?.imageId == desktopImage
+        val reusable = containers.complete && instance.appliedHash == hash && containers.desktop?.imageId == desktopImageId
         if (!reusable) {
             if (containers.all.isNotEmpty()) {
                 progress(operation, "正在按新配置重建容器")
                 removeContainers(instance, containers)
             }
-            create(operation, instance, gatewayImage)
+            if (instance.imports().isNotEmpty()) {
+                // 会改写数据卷，中途不能打断：先检查一次取消，之后一口气做完
+                progress(operation, "正在把原来的目录合并进数据卷")
+                backups.merge(instance, desktopImage)
+                mapper.clearImports(id)
+            }
+            create(operation, instance, desktopImage, gatewayImage)
             mapper.updateApplied(id, hash)
             containers = monitor.containersOf(instance)
         }
@@ -214,13 +221,13 @@ class DesktopOperator(
         monitor.warn(id, proxyWarning(instance, monitor.containersOf(instance)))
     }
 
-    private fun create(operation: DesktopOperation, instance: DesktopInstance, gatewayImage: String) {
+    private fun create(operation: DesktopOperation, instance: DesktopInstance, desktopImage: String, gatewayImage: String) {
         progress(operation, "正在创建网关")
         engine.ensureNetwork(specs.networkName(instance), specs.labels(instance, ROLE_GATEWAY))
         val gatewayId = engine.create(specs.gateway(instance, gatewayImage))
         try {
             progress(operation, "正在创建桌面")
-            engine.create(specs.desktop(instance, gatewayId, engine.directoryExists(instance.image, DMI_DIRECTORY)))
+            engine.create(specs.desktop(instance, desktopImage, gatewayId, engine.directoryExists(desktopImage, DMI_DIRECTORY)))
         } catch (ex: RuntimeException) {
             // 只剩网关的半成品会被显示成异常，创建失败时一并清理
             runCatching { engine.remove(gatewayId) }

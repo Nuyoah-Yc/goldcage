@@ -25,7 +25,8 @@
           Selkies → Xvfb :1 → KDE Plasma → Claude / ChatGPT（含 Codex）/ Antigravity App / Chrome
                                 → Claude Code / Codex CLI / Antigravity CLI / Gemini CLI
           /config                          ← 数据卷（DATA_VOLUME，每套一个）
-          /skills、/workspace/{Desktop,Downloads,code} ← 宿主机目录（可选，可读写）
+          /skills、/workspace/{Desktop,Downloads,code} ← 启动脚本：数据卷或宿主机目录（可选，可读写）
+                                                 网页管理后台：链接到 /config 里的同名目录，只用一个数据卷
 ```
 
 原生 Linux 上运行的 **Docker Engine 与宿主机共享内核**。容器可能读到内核版本、CPU 型号和部分系统信息。DMI 覆盖只作用于指定目录。限制容器权限，并只共享应用需要的专用目录。参见 [Docker 容器与虚拟机的区别](https://docs.docker.com/get-started/docker-concepts/the-basics/what-is-a-container/)。

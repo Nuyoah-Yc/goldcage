@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import Icon from '@/components/Icon.vue'
 import { Field, RadioGroup, Segmented, Select, Switch, TextInput, type SelectOption } from '@/components/ui'
 import { FormDialog } from '@/components/business'
 import { pushToast, toastError } from '@/composables/toast'
-import { formatSize } from '@/utils/file'
 import { pattern, required, validate, type Rule } from '@/utils/validate'
 import { desktopApi, type DesktopOptions, type DesktopRow, type DesktopWriteRequest, type ProxyType } from '../api'
 
@@ -15,8 +15,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void }>()
 
-type Tab = 'basic' | 'network' | 'storage'
-const TABS = [{ label: '基本设置', value: 'basic' as Tab }, { label: '访问与网络', value: 'network' as Tab }, { label: '显示与存储', value: 'storage' as Tab }]
+type Tab = 'basic' | 'network' | 'display'
+const TABS = [{ label: '基本设置', value: 'basic' as Tab }, { label: '访问与网络', value: 'network' as Tab }, { label: '显示与设备', value: 'display' as Tab }]
 const PROXIES = [{ label: 'SOCKS5', value: 'socks5' as ProxyType }, { label: 'HTTP', value: 'http' as ProxyType }, { label: '直连', value: 'direct' as ProxyType }]
 const SCOPES = [
   { label: '仅本机', value: 'local', desc: '只能在运行 Docker 的这台电脑上打开。' },
@@ -25,13 +25,14 @@ const SCOPES = [
 const SCALES = [{ label: '1 倍 · 普通屏', value: 1 }, { label: '2 倍 · 高分屏', value: 2 }]
 
 const emptyForm = () => ({
-  name: '', remark: '', image: '', hostname: '', timezone: '', pageTitle: 'Desktop', scale: 1,
+  name: '', remark: '', hostname: '', timezone: '', pageTitle: 'Desktop', scale: 1,
   memoryGb: 6 as number | null, cpuLimit: null as number | null,
   scope: 'local', httpPort: null as number | null, httpsPort: null as number | null, allowedOrigins: '',
   loginUser: 'desktop', loginPassword: '',
   proxyType: 'socks5' as ProxyType, proxyHost: '', proxyPort: null as number | null, proxyUsername: '', proxyPassword: '',
   clearProxyPassword: false, hostAccess: false, microphone: false, webcam: false,
-  homeSource: '', skillsSource: '', desktopSource: '', downloadsSource: '', codeSource: '',
+  /** 继续使用保留的数据，0 表示全新开始 */
+  retained: 0,
   /** 新增：保存后启动；编辑运行中的桌面：保存后重启 */
   apply: true,
 })
@@ -44,12 +45,10 @@ const saving = ref(false)
 const options = ref<DesktopOptions | null>(null)
 const editing = computed(() => props.row !== null)
 
-const images = computed<SelectOption[]>(() => {
-  const list: SelectOption[] = (options.value?.images ?? []).map(item => ({ label: item.name, value: item.name, hint: formatSize(item.sizeBytes) }))
-  // 正在使用的镜像可能已从本机删除，仍要能显示
-  if (form.image && !list.some(item => item.value === form.image)) list.unshift({ label: form.image, value: form.image, hint: options.value ? '本机没有' : undefined })
-  return list
-})
+const dataOptions = computed<SelectOption[]>(() => [
+  { label: '全新开始', value: 0 },
+  ...(options.value?.retained ?? []).map(item => ({ label: `继续使用「${item.name}」保留的数据`, value: item.id })),
+])
 const zones = ((Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.('timeZone') ?? ['America/New_York', 'America/Los_Angeles', 'Asia/Shanghai'])
 
 let loadId = 0
@@ -63,11 +62,10 @@ watch(() => props.open, async (open) => {
   const row = props.row
   if (row) {
     Object.assign(form, {
-      name: row.name, remark: row.remark ?? '', image: row.image, hostname: row.hostname, timezone: row.timezone, pageTitle: row.pageTitle, scale: row.scale,
+      name: row.name, remark: row.remark ?? '', hostname: row.hostname, timezone: row.timezone, pageTitle: row.pageTitle, scale: row.scale,
       memoryGb: row.memoryMb / 1024, cpuLimit: row.cpuLimit, scope: row.lanAccess ? 'lan' : 'local', httpPort: row.httpPort, httpsPort: row.httpsPort,
       allowedOrigins: row.allowedOrigins ?? '', loginUser: row.loginUser, proxyType: row.proxyType, proxyHost: row.proxyHost ?? '', proxyPort: row.proxyPort,
       proxyUsername: row.proxyUsername ?? '', hostAccess: row.hostAccess, microphone: row.microphone, webcam: row.webcam,
-      homeSource: row.homeSource, skillsSource: row.skillsSource, desktopSource: row.desktopSource, downloadsSource: row.downloadsSource, codeSource: row.codeSource,
     })
   }
   try {
@@ -75,8 +73,8 @@ watch(() => props.open, async (open) => {
     if (current !== loadId) return
     options.value = data
     if (row) return
-    const { memoryMb, image, proxyHost, ...rest } = data.defaults
-    Object.assign(form, rest, { image: image ?? '', proxyHost: proxyHost ?? '', memoryGb: memoryMb / 1024 })
+    const { memoryMb, proxyHost, ...rest } = data.defaults
+    Object.assign(form, rest, { proxyHost: proxyHost ?? '', memoryGb: memoryMb / 1024 })
   } catch (error) {
     if (current === loadId) toastError(error, '可选项加载失败')
   }
@@ -89,17 +87,15 @@ const range = (min: number, max: number, message: string): Rule => (value) => {
 }
 const port = (label: string): Rule => value => (value !== null && !Number.isInteger(value) ? `${label}应为整数` : range(1024, 65535, `${label}要在 1024 到 65535 之间`)(value))
 const whenProxied = (rule: Rule): Rule => value => (form.proxyType === 'direct' ? undefined : rule(value))
-const source = pattern(/^([a-zA-Z0-9][a-zA-Z0-9_.-]{1,127}|[A-Za-z]:[\\/].+|\/.+)$/, '填写数据卷名，或宿主机目录的完整路径')
 
 const TAB_OF: Partial<Record<keyof Form, Tab>> = {
   httpPort: 'network', httpsPort: 'network', allowedOrigins: 'network', proxyHost: 'network', proxyPort: 'network',
-  pageTitle: 'storage', homeSource: 'storage', skillsSource: 'storage', desktopSource: 'storage', downloadsSource: 'storage', codeSource: 'storage',
+  pageTitle: 'display',
 }
 
 function check() {
   errors.value = validate({ ...form }, {
     name: [required('请输入桌面名称')],
-    image: [required('请选择桌面镜像')],
     hostname: [pattern(/^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/, '只能使用字母、数字和连字符')],
     timezone: [required('请选择时区')],
     memoryGb: [required('请输入内存上限'), range(2, 1024, '内存上限不能低于 2 GB')],
@@ -111,7 +107,6 @@ function check() {
     proxyHost: [whenProxied(required('请输入代理地址')), whenProxied(pattern(/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/, '填写 IP 或域名，不带协议和端口'))],
     proxyPort: [whenProxied(required('请输入代理端口')), whenProxied(range(1, 65535, '端口要在 1 到 65535 之间'))],
     pageTitle: [required('请输入页面标题')],
-    homeSource: [source], skillsSource: [source], desktopSource: [source], downloadsSource: [source], codeSource: [source],
   })
   const [first] = Object.keys(errors.value) as (keyof Form)[]
   // 出错的字段可能在另一页，先切过去
@@ -120,7 +115,7 @@ function check() {
 }
 
 function payload(): DesktopWriteRequest {
-  const { memoryGb, scope, clearProxyPassword, apply, proxyPassword, cpuLimit, httpPort, httpsPort, proxyPort, proxyHost, ...rest } = form
+  const { memoryGb, scope, clearProxyPassword, apply, retained, proxyPassword, cpuLimit, httpPort, httpsPort, proxyPort, proxyHost, ...rest } = form
   const direct = form.proxyType === 'direct'
   return {
     ...rest,
@@ -133,7 +128,7 @@ function payload(): DesktopWriteRequest {
     proxyPort: direct ? undefined : proxyPort ?? undefined,
     // 不修改时不传，后端保持原密码
     proxyPassword: clearProxyPassword ? '' : proxyPassword || undefined,
-    ...(editing.value ? {} : { start: apply }),
+    ...(editing.value ? {} : { start: apply, retained: retained || undefined }),
   }
 }
 
@@ -159,14 +154,6 @@ async function submit() {
     saving.value = false
   }
 }
-
-const SOURCES: Array<{ key: 'homeSource' | 'skillsSource' | 'desktopSource' | 'downloadsSource' | 'codeSource'; label: string; hint: string }> = [
-  { key: 'homeSource', label: '用户数据', hint: '登录状态、浏览器资料和个人设置' },
-  { key: 'codeSource', label: '代码目录', hint: '桌面内 /workspace/code' },
-  { key: 'downloadsSource', label: '下载目录', hint: '桌面内 /workspace/Downloads' },
-  { key: 'desktopSource', label: '共享桌面目录', hint: '桌面内 /workspace/Desktop' },
-  { key: 'skillsSource', label: '技能目录', hint: '桌面内 /skills' },
-]
 </script>
 
 <template>
@@ -183,11 +170,12 @@ const SOURCES: Array<{ key: 'homeSource' | 'skillsSource' | 'desktopSource' | 'd
     <div class="span-2"><Segmented v-model="tab" label="配置分类" :options="TABS" /></div>
 
     <template v-if="tab === 'basic'">
-      <Field label="桌面名称" required :error="errors.name">
+      <p v-if="options && !options.image.available" class="desk-note is-danger span-2"><Icon name="alert" :size="14" /><span>本机还没有桌面镜像 {{ options.image.name }}，请先在项目目录执行 docker build -t {{ options.image.name }} desktop</span></p>
+      <Field label="桌面名称" required span :error="errors.name">
         <TextInput v-model="form.name" placeholder="如：设计组 01" :maxlength="50" :invalid="!!errors.name" />
       </Field>
-      <Field label="桌面镜像" required group :error="errors.image" :hint="options && !options.images.length ? '本机还没有桌面镜像，请先构建' : undefined">
-        <Select v-model="form.image" :options="images" placeholder="选择本机镜像" :invalid="!!errors.image" empty-text="本机没有桌面镜像" />
+      <Field v-if="!editing && options?.retained.length" label="数据" group span hint="删除桌面时选择保留的登录状态和文件，可以接着使用">
+        <Select v-model="form.retained" :options="dataOptions" />
       </Field>
       <Field label="内存上限（GB）" required :error="errors.memoryGb">
         <TextInput v-model="form.memoryGb" type="number" :invalid="!!errors.memoryGb" />
@@ -262,10 +250,6 @@ const SOURCES: Array<{ key: 'homeSource' | 'skillsSource' | 'desktopSource' | 'd
           <Switch v-model="form.microphone" label="麦克风" />
           <Switch v-model="form.webcam" label="摄像头" />
         </div>
-      </Field>
-      <p class="desk-hint span-2">以下目录填数据卷名时存在 Docker 内部；填宿主机目录（如 D:/desktop/code）时与这台电脑共享，桌面可以读写其中的文件。{{ editing ? '更换位置不会搬移原来的数据。' : '留空自动创建数据卷。' }}</p>
-      <Field v-for="item in SOURCES" :key="item.key" :label="item.label" :error="errors[item.key]" :hint="item.hint">
-        <TextInput v-model="form[item.key]" :placeholder="editing ? '' : '自动创建数据卷'" :invalid="!!errors[item.key]" />
       </Field>
     </template>
 

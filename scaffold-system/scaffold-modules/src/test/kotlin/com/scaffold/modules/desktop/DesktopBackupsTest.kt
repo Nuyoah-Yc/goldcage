@@ -28,15 +28,12 @@ class DesktopBackupsTest {
     private val instance = DesktopInstance().apply {
         instanceKey = key
         instanceName = "备份测试"
-        image = IMAGE
         createBy = "Tester"
         keyringPassword = "keyring"
-        homeSource = "gctest_home_$key"
-        skillsSource = "gctest_skills_$key"
-        desktopSource = "gctest_desktop_$key"
-        downloadsSource = "gctest_downloads_$key"
-        codeSource = "/tmp/host-directory"
+        dataVolume = "gctest_data_$key"
+        importSources = "/skills=gctest_skills_$key\n/workspace/Desktop=gctest_desktop_$key\n/workspace/code=gctest_code_$key"
     }
+    private val used = instance.volumes().values.toList()
 
     private val backups by lazy { DesktopBackups(engine, jacksonObjectMapper(), directory.resolve("backups").toString()) }
 
@@ -47,7 +44,7 @@ class DesktopBackupsTest {
 
     @AfterEach
     fun cleanup() {
-        DesktopBackups.volumesOf(instance).values.forEach(engine::removeVolume)
+        used.forEach(engine::removeVolume)
         engine.destroy()
     }
 
@@ -55,34 +52,61 @@ class DesktopBackupsTest {
     fun contentOwnershipAndLinksSurviveARoundTrip() {
         inVolumes(
             """
-            umask 077; mkdir -p '/config/资料 夹/a' /workspace/Desktop
+            umask 077; mkdir -p '/config/资料 夹/a'
             echo secret > '/config/资料 夹/a/登录'; ln '/config/资料 夹/a/登录' /config/hard; ln -s hard /config/soft
-            chown -R 1000:1000 /config; chmod 640 /config/hard; echo shared > /workspace/Desktop/note
+            chown -R 1000:1000 /config; chmod 640 /config/hard
             """
         )
+        instance.importSources = null
         val before = inVolumes(LISTING)
         val steps = mutableListOf<String>()
-        val saved = backups.save(instance, "说明", "tester") { steps += it }
+        val saved = backups.save(instance, IMAGE, "说明", "tester") { steps += it }
 
         assertThat(steps).anyMatch { it.startsWith("正在备份用户数据") }
-        assertThat(saved.files.map { it.target }).containsExactly("/config", "/skills", "/workspace/Desktop", "/workspace/Downloads")
+        assertThat(saved.files.map { it.target }).containsExactly("/config")
         assertThat(backups.list()).containsExactly(saved)
         assertThat(saved.keyringPassword).isEqualTo("keyring")
 
-        inVolumes("rm -rf '/config/资料 夹'; echo changed > /config/hard; echo extra > /config/.hidden; echo x > /workspace/Desktop/new")
+        inVolumes("rm -rf '/config/资料 夹'; echo changed > /config/hard; echo extra > /config/.hidden")
         assertThat(inVolumes(LISTING)).isNotEqualTo(before)
         backups.verify(saved) {}
-        backups.load(instance, saved) {}
+        backups.load(instance, IMAGE, saved) {}
         assertThat(inVolumes(LISTING)).isEqualTo(before)
 
         assertThat(backups.delete(saved)).isTrue()
         assertThat(backups.list()).isEmpty()
     }
 
+    /** 旧版桌面的几个目录分开存放：合并、以及用旧版备份恢复，都要落到数据卷里的同一位置。 */
+    @Test
+    fun separateDirectoriesEndUpInTheSingleVolume() {
+        inVolumes(
+            """
+            echo home > /config/f; mkdir -p /workspace/code/项目; echo code > '/workspace/code/项目/main.kt'; ln -s main.kt '/workspace/code/项目/link'
+            echo skill > /skills/s; chown -R 1000:1000 /workspace/code /skills; chmod 600 /skills/s
+            """
+        )
+        val old = backups.save(instance, IMAGE, null, "tester") {}
+        assertThat(old.files.map { it.target }).containsExactly("/config", "/skills", "/workspace/Desktop", "/workspace/code")
+
+        // 重复执行结果相同，中途失败后可以重来
+        backups.merge(instance, IMAGE)
+        backups.merge(instance, IMAGE)
+        instance.importSources = null
+        val merged = inVolumes(LAYOUT)
+        assertThat(merged).contains("/config/f 0:0", "/config/skills/s 1000:1000 600", "/config/workspace 1000:1000", "/config/workspace/code/项目/main.kt 1000:1000", "/config/workspace/Desktop 1000:1000", "main.kt=code")
+
+        inVolumes("find /config -mindepth 1 -delete; echo later > /config/later")
+        backups.verify(old) {}
+        backups.load(instance, IMAGE, old) {}
+        // 空目录的属主取自各数据卷自身，其余完全一致
+        assertThat(inVolumes(LAYOUT).lines().filterNot { "/Desktop " in it }).isEqualTo(merged.lines().filterNot { "/Desktop " in it })
+    }
+
     @Test
     fun abortedBackupLeavesNothingBehind() {
         inVolumes("dd if=/dev/urandom of=/config/big bs=1M count=64 2>/dev/null")
-        assertThatThrownBy { backups.save(instance, null, "tester") { error("停止") } }.hasMessage("停止")
+        assertThatThrownBy { backups.save(instance, IMAGE, null, "tester") { error("停止") } }.hasMessage("停止")
 
         assertThat(Files.list(directory.resolve("backups")).use { it.count() }).isZero()
         assertThat(engine.list(mapOf("goldcage.desktop.helper" to key))).isEmpty()
@@ -91,7 +115,7 @@ class DesktopBackupsTest {
     }
 
     private fun helperFor(script: String): String = engine.createHelper(
-        IMAGE, listOf("sh", "-c", script), DesktopBackups.volumesOf(instance).map { (target, source) -> MountSpec(source, target) },
+        IMAGE, listOf("sh", "-c", script), instance.volumes().map { (target, source) -> MountSpec(source, target) },
         mapOf("goldcage.desktop.helper" to key),
     )
 
@@ -108,6 +132,7 @@ class DesktopBackupsTest {
 
     private companion object {
         const val IMAGE = "redis:7-alpine"
-        const val LISTING = "find /config /skills /workspace/Desktop /workspace/Downloads -exec stat -c '%n %A %u:%g %h %s %N' {} + | sort; cat /config/hard /workspace/Desktop/note"
+        const val LISTING = "find /config -exec stat -c '%n %A %u:%g %h %N' {} + | sort; cat /config/hard"
+        const val LAYOUT = "find /config -mindepth 1 -exec stat -c '%n %u:%g %a' {} + | sort; echo main.kt=\$(cat /config/workspace/code/项目/link)"
     }
 }

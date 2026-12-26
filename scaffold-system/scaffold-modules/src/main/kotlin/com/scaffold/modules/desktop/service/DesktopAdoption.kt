@@ -14,6 +14,7 @@ import com.scaffold.modules.desktop.domain.ProxyType
 import com.scaffold.modules.desktop.domain.resolveStatus
 import com.scaffold.modules.desktop.engine.ContainerEngine
 import com.scaffold.modules.desktop.engine.ContainerSnapshot
+import com.scaffold.modules.desktop.engine.isVolumeName
 import com.scaffold.modules.desktop.mapper.DesktopMapper
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
@@ -72,7 +73,6 @@ class DesktopAdoption(
             instanceName = trimToNull(request.name) ?: project
             composeProject = project
             desiredRunning = desktop.running
-            image = desktop.image
             hostname = gateway.hostname.lowercase()
             timezone = desktop.env["TZ"] ?: "America/Los_Angeles"
             pageTitle = trimToNull(desktop.env["TITLE"]) ?: "Desktop"
@@ -91,24 +91,27 @@ class DesktopAdoption(
             webcam = desktop.env["SELKIES_WEBCAM_ON_START"] == "demand"
             // 原来的桌面可以访问宿主机（如 hostrun），保持不变
             hostAccess = true
-            homeSource = source(desktop, MountTarget.HOME)
-            skillsSource = source(desktop, MountTarget.SKILLS)
-            desktopSource = source(desktop, MountTarget.DESKTOP)
-            downloadsSource = source(desktop, MountTarget.DOWNLOADS)
-            codeSource = source(desktop, MountTarget.CODE)
         }
+        readSources(desktop, row)
         row.allowedOrigins = desktop.env["SELKIES_ALLOWED_ORIGINS"]?.takeIf { it != specs.defaultOrigins(row) }
         readProxy(gateway, row, notes)
         DesktopRules.validate(row)
         service.requireUnique(row)
-        row.appliedHash = specs.fingerprint(row, monitor.gatewayImage())
+        row.appliedHash = monitor.fingerprint(row)
         mapper.insert(row, currentUsername())
         monitor.touch()
         return mapOf("id" to row.id, "notes" to notes)
     }
 
-    private fun source(container: ContainerSnapshot, target: String): String =
-        container.mounts[target]?.let(DesktopRules::normalizeSource) ?: throw BusinessException("这台桌面没有挂载 $target，无法接入")
+    /** 现在的挂载保持不变；以后重建容器时，其余目录合并进用户数据所在的数据卷。用户数据在宿主机目录时，合并进新的数据卷。 */
+    private fun readSources(container: ContainerSnapshot, row: DesktopInstance) {
+        val home = container.mounts[MountTarget.HOME]?.let(DesktopRules::normalizeSource)
+            ?: throw BusinessException("这台桌面没有挂载 ${MountTarget.HOME}，无法接入")
+        val imports = MountTarget.OTHERS.mapNotNull { target -> container.mounts[target]?.let { target to DesktopRules.normalizeSource(it) } }
+        if (isVolumeName(home)) row.dataVolume = home else row.dataVolume = DesktopRules.volumeName(row.instanceKey)
+        row.importSources = ((if (isVolumeName(home)) emptyList() else listOf(MountTarget.HOME to home)) + imports)
+            .joinToString("\n") { (target, source) -> "$target=$source" }.ifEmpty { null }
+    }
 
     private fun readProxy(gateway: ContainerSnapshot, row: DesktopInstance, notes: MutableList<String>) {
         val outbound: JsonNode? = DesktopService.engineCall { engine.readFile(gateway.id, "/etc/sing-box/config.json") }

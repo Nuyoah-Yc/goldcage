@@ -125,6 +125,7 @@ class FakeContainerEngine : ContainerEngine {
         createFailure?.let { throw EngineException(it) }
         val id = "fake-${sequence.incrementAndGet()}"
         specs[id] = spec
+        spec.mounts.filter { it.volume }.forEach { volumes.putIfAbsent(it.source, "") }
         containers[id] = ContainerSnapshot(
             id = id, name = spec.name, image = spec.image, imageId = imageId(spec.image).orEmpty(), state = "created",
             hostname = spec.hostname.orEmpty(), networkMode = spec.networkMode, memoryBytes = spec.memoryBytes ?: 0, nanoCpus = spec.nanoCpus ?: 0,
@@ -161,6 +162,7 @@ class FakeContainerEngine : ContainerEngine {
 
     override fun removeVolume(name: String) {
         removedVolumes += name
+        volumes.remove(name)
     }
 
     override fun readFile(id: String, path: String): ByteArray? = files["$id:$path"]?.toByteArray()
@@ -189,10 +191,18 @@ class FakeContainerEngine : ContainerEngine {
     override fun createHelper(image: String, command: List<String>, mounts: List<MountSpec>, labels: Map<String, String>): String =
         "helper-${sequence.incrementAndGet()}".also { helpers[it] = mounts }
 
+    /** 临时容器只有两种用途：清空挂在 /config 的数据卷，或把 /import 下的旧目录合并进 /data。 */
     override fun runHelper(id: String, timeout: Duration): Int {
-        helpers.getValue(id).forEach { volumes[it.source] = "" }
+        val mounts = helpers.getValue(id)
+        mounts.singleOrNull { it.target == "/config" }?.let { volumes[it.source] = "" }
+        mounts.singleOrNull { it.target == "/data" }?.let { data ->
+            val old = mounts.filter { it.target.startsWith("/import/") }.map { volumes[it.source].orEmpty() }
+            volumes[data.source] = (listOf(volumes[data.source].orEmpty()) + old).filter { it.isNotEmpty() }.joinToString("+")
+        }
         return 0
     }
+
+    override fun volumes(): Set<String> = volumes.keys.toSet()
 
     override fun openArchive(id: String, path: String): InputStream {
         beforeArchive()
@@ -202,8 +212,10 @@ class FakeContainerEngine : ContainerEngine {
 
     override fun extractArchive(id: String, directory: String, tar: InputStream) {
         val (path, content) = GZIPInputStream(tar).readAllBytes().toString(Charsets.UTF_8).split("=", limit = 2)
-        check(path.substringBeforeLast('/').ifEmpty { "/" } == directory) { "解压位置不对：$directory" }
-        volumes[helpers.getValue(id).single { it.target == path }.source] = content
+        val expected = if (path == "/config") "/" else "/config" + path.substringBeforeLast('/')
+        check(expected == directory) { "解压位置不对：$directory" }
+        val volume = helpers.getValue(id).single { it.target == "/config" }.source
+        volumes[volume] = listOf(volumes[volume].orEmpty(), content).filter { it.isNotEmpty() }.joinToString("+")
     }
 
     override fun watchEvents(onEvent: () -> Unit, onClosed: () -> Unit): Closeable {

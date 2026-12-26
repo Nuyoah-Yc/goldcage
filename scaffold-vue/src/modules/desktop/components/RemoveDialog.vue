@@ -24,8 +24,8 @@ const options = computed<Array<RadioOption<RemoveScope>>>(() => [
   ...(current.value?.composeProject
     ? [{ label: '只移出管理', value: 'RECORD' as const, desc: '容器保持现在的状态，之后可以重新接入。' }]
     : []),
-  { label: '删除容器，保留数据', value: 'CONTAINER', desc: '登录状态和文件留在原来的数据卷或宿主机目录里，新建桌面时可以再次使用。' },
-  { label: '删除容器和数据卷', value: 'DATA', desc: '登录状态、浏览器资料和桌面里的文件一起删除。宿主机目录、与其他桌面共用的数据卷和已有的备份会保留。' },
+  { label: '删除容器，保留数据', value: 'CONTAINER', desc: '登录状态和文件留在数据卷里，新增桌面时可以选择继续使用。' },
+  { label: '删除容器和数据卷', value: 'DATA', desc: '登录状态、浏览器资料和桌面里的文件一起删除，已有的备份会保留。' },
 ])
 const blocked = computed(() => scope.value === 'DATA' && typed.value.trim() !== current.value?.name)
 
@@ -54,7 +54,7 @@ async function submit() {
         <TextInput v-model="typed" :placeholder="current?.name" autocomplete="off" />
       </Field>
       <p v-if="scope !== 'RECORD'" class="desk-hint span-2">
-        数据位置：<span class="code-chip">{{ current?.homeSource }}</span>
+        数据卷：<span class="code-chip">{{ current?.dataVolume }}</span>
       </p>
       <p v-if="scope === 'DATA' && hasPermission('desktop:instance:backup')" class="desk-hint span-2">没有备份就无法找回。需要留底时，先在桌面详情的「备份」里备份一次。</p>
       <button type="submit" hidden aria-hidden="true" tabindex="-1" />

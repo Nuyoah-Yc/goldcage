@@ -70,7 +70,7 @@ const note = computed(() => {
       <dl v-else class="desk-facts">
         <div><dt>内存上限</dt><dd class="tnum">{{ (row.memoryMb / 1024).toFixed(row.memoryMb % 1024 ? 1 : 0) }} GB</dd></div>
         <div><dt>时区</dt><dd>{{ row.timezone }}</dd></div>
-        <div><dt>镜像</dt><dd>{{ row.image }}</dd></div>
+        <div><dt>上网方式</dt><dd>{{ row.proxyType === 'direct' ? '直连' : `${row.proxyHost}:${row.proxyPort}` }}</dd></div>
       </dl>
 
       <div class="desk-actions">

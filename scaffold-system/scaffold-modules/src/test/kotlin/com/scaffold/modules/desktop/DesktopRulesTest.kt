@@ -62,7 +62,7 @@ class DesktopRulesTest {
             "代理端口" to { proxyPort = 0 },
             "代理类型" to { proxyType = "vmess" },
             "来源" to { allowedOrigins = "javascript:alert(1)" },
-            "重复" to { codeSource = homeSource },
+            "数据卷" to { dataVolume = "D:/desktop/data" },
         )
         for ((label, change) in cases) {
             assertThatThrownBy { DesktopRules.validate(sampleInstance().apply(change)) }.describedAs(label).isInstanceOf(BusinessException::class.java)
@@ -71,17 +71,12 @@ class DesktopRulesTest {
     }
 
     @Test
-    fun hostDirectoriesMustBeAbsoluteAndHarmless() {
-        for (path in listOf("D:/desktop/data", "/srv/desktop", "desktop_config_1")) {
-            assertThatCode { DesktopRules.validate(sampleInstance().apply { homeSource = path }) }.describedAs(path).doesNotThrowAnyException()
-        }
-        val bad = listOf(
-            "D:/", "/", "./data", "data/sub", "/var/run/docker.sock", "/var/run", "/etc", "/etc/ssl", "C:/Users/me/.ssh", "/home/me/.SSH/keys",
-            "D:/a/../../b", "/proc/1", "C:/a|b",
-        )
-        for (path in bad) {
-            assertThatThrownBy { DesktopRules.validate(sampleInstance().apply { homeSource = path }) }.describedAs(path).isInstanceOf(BusinessException::class.java)
-        }
+    fun oldDirectoriesAreReadLineByLineAndUnknownPathsIgnored() {
+        val row = sampleInstance().apply { importSources = "/skills=old_skills\n/workspace/code=D:/a=b/code\n/etc=evil\n" }
+
+        assertThat(row.imports()).isEqualTo(mapOf("/skills" to "old_skills", "/workspace/code" to "D:/a=b/code"))
+        assertThat(row.volumes()).isEqualTo(mapOf("/config" to "desktop_data_x", "/skills" to "old_skills"))
+        assertThat(sampleInstance().volumes()).isEqualTo(mapOf("/config" to "desktop_data_x"))
     }
 
     @Test
@@ -99,7 +94,6 @@ fun sampleInstance() = DesktopInstance().apply {
     id = 1
     instanceKey = "0123456789ab"
     instanceName = "示例桌面"
-    image = "goldcage-desktop:3"
     hostname = "sample-pc"
     timezone = "America/New_York"
     memoryMb = 6144
@@ -107,9 +101,5 @@ fun sampleInstance() = DesktopInstance().apply {
     loginPassword = "sample-password-0001"
     proxyHost = "host.docker.internal"
     proxyPort = 7890
-    homeSource = "desktop_config_x"
-    skillsSource = "desktop_skills_x"
-    desktopSource = "desktop_files_x"
-    downloadsSource = "desktop_downloads_x"
-    codeSource = "desktop_code_x"
+    dataVolume = "desktop_data_x"
 }

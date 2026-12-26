@@ -294,6 +294,10 @@ class DockerContainerEngine(
         }
     }
 
+    override fun volumes(): Set<String> = call("查询数据卷") {
+        client.listVolumesCmd().exec().volumes.orEmpty().map { it.name }.toSet()
+    }
+
     override fun removeVolume(name: String): Unit = call("删除数据卷 $name") {
         try {
             client.removeVolumeCmd(name).exec()

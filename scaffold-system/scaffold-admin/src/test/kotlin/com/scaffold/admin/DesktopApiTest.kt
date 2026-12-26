@@ -72,10 +72,10 @@ class DesktopApiTest {
         val id = create("name" to "设计组", "proxyPassword" to "upstream-secret", "proxyUsername" to "u")
 
         val row = row(id)
-        assertThat(row).containsEntry("name", "设计组").containsEntry("image", "goldcage-desktop:3").containsEntry("httpPort", 3100)
+        assertThat(row).containsEntry("name", "设计组").containsEntry("httpPort", 3100)
             .containsEntry("lanAccess", false).containsEntry("hostAccess", false).containsEntry("proxyPasswordSet", true)
         assertThat(row["hostname"] as String).matches("[a-z]+-[a-z]+")
-        assertThat(row["homeSource"] as String).startsWith("desktop_config_")
+        assertThat(row["dataVolume"] as String).startsWith("desktop_data_")
         assertThat(row.keys).noneMatch { it.contains("password", ignoreCase = true) && it != "proxyPasswordSet" }
         assertThat(row.toString()).doesNotContain("upstream-secret")
         assertThat(statusOf(id)).isEqualTo("not_created")
@@ -95,12 +95,22 @@ class DesktopApiTest {
 
         assertRejected(body("name" to "甲"), "名称已存在")
         assertRejected(body("name" to "乙", "httpPort" to 3201), "端口 3201 已分配给「甲」")
-        assertRejected(body("name" to "乙", "homeSource" to row(id)["homeSource"]), "不能共用")
-        assertRejected(body("name" to "乙", "image" to "nginx:latest"), "没有桌面镜像 nginx:latest")
-        assertRejected(body("name" to "乙", "homeSource" to "/var/run/docker.sock"), "不能使用系统目录")
+        assertRejected(body("name" to "乙", "retained" to id), "保留的数据不存在")
         assertRejected(body("name" to "乙", "loginPassword" to "short"), "登录密码")
         assertRejected(body(), "名称不能为空")
         assertThat(count()).isEqualTo(1)
+
+        // 全部桌面共用参数里的镜像，必须是本项目构建的
+        jdbcTemplate.update("UPDATE sys_config SET config_value = 'nginx:latest' WHERE config_key = 'desktop.image.default'")
+        try {
+            assertRejected(body("name" to "丙"), "没有桌面镜像 nginx:latest")
+            operate(id, "start")
+            awaitUntil { runtime(id)["error"] != null }
+            assertThat(runtime(id)["error"] as String).contains("不是本项目构建的桌面镜像")
+            assertThat(engine.containers).isEmpty()
+        } finally {
+            jdbcTemplate.update("UPDATE sys_config SET config_value = 'goldcage-desktop:3' WHERE config_key = 'desktop.image.default'")
+        }
     }
 
     @Test
@@ -155,23 +165,55 @@ class DesktopApiTest {
         assertThat(engine.networks).isEmpty()
         assertThat(engine.removedVolumes).isEmpty()
 
-        // 宿主机目录始终保留，只删数据卷
-        val wiped = create("name" to "清除数据", "codeSource" to "D:/work/code", "start" to true)
-        await(wiped, "running")
-        remove(wiped, "DATA")
-        awaitGone(wiped)
-        assertThat(engine.removedVolumes).hasSize(4).allMatch { it.startsWith("desktop_") }
+        // 保留的数据可以交给新桌面继续使用，同一份数据只能用一次
+        val retained = mapList(options()["retained"]).single()
+        assertThat(retained).containsEntry("name", "保留数据")
+        jdbcTemplate.update("UPDATE desktop_instance SET keyring_password = 'kept-keyring' WHERE id = ?", kept)
+        val reused = create("name" to "接着用", "retained" to kept, "start" to true)
+        await(reused, "running")
+        assertThat(row(reused)).containsEntry("dataVolume", retained["volume"])
+        assertThat(engine.specs[managed().single { it.name.endsWith("desktop") }.id]!!.files.single().content).isEqualTo("kept-keyring")
+        assertThat(mapList(options()["retained"])).isEmpty()
+
+        remove(reused, "DATA")
+        awaitGone(reused)
+        assertThat(engine.removedVolumes).containsExactly(retained["volume"] as String)
+        assertThat(mapList(options()["retained"])).isEmpty()
     }
 
     @Test
     fun volumesSharedWithOtherDesktopsSurviveRemoval() {
-        create("name" to "共用者", "codeSource" to "team_code")
-        val id = create("name" to "清除", "codeSource" to "team_code", "start" to true)
-        await(id, "running")
+        val other = create("name" to "共用者")
+        val id = create("name" to "清除")
+        jdbcTemplate.update("UPDATE desktop_instance SET import_sources = '/workspace/code=team_code' WHERE id = ?", other)
+        jdbcTemplate.update("UPDATE desktop_instance SET import_sources = ? WHERE id = ?", "/workspace/code=team_code\n/skills=own_skills", id)
 
         remove(id, "DATA")
         awaitGone(id)
-        assertThat(engine.removedVolumes).hasSize(4).doesNotContain("team_code")
+        assertThat(engine.removedVolumes).hasSize(2).contains("own_skills").doesNotContain("team_code")
+    }
+
+    @Test
+    fun oldDirectoriesAreMergedWhenTheContainersAreRebuilt() {
+        val id = create("name" to "旧目录")
+        val volume = row(id)["dataVolume"] as String
+        jdbcTemplate.update("UPDATE desktop_instance SET import_sources = ? WHERE id = ?", "/workspace/code=old_code\n/skills=D:/skills", id)
+        engine.volumes += mapOf(volume to "主目录", "old_code" to "代码", "D:/skills" to "技能")
+
+        operate(id, "start")
+        await(id, "running")
+        assertThat(engine.volumes[volume]).isEqualTo("主目录+代码+技能")
+        assertThat(row(id)["importSources"]).isNull()
+        assertThat(managed().single { it.name.endsWith("desktop") }.mounts).isEqualTo(mapOf("/config" to volume))
+        // 原来的数据卷不动
+        assertThat(engine.volumes["old_code"]).isEqualTo("代码")
+        assertThat(engine.removedVolumes).isEmpty()
+
+        // 再次重建不会重复合并
+        update(id, "memoryMb" to 8192)
+        operate(id, "restart")
+        await(id, "running")
+        assertThat(engine.volumes[volume]).isEqualTo("主目录+代码+技能")
     }
 
     @Test
@@ -187,9 +229,9 @@ class DesktopApiTest {
 
     @Test
     fun backupRestoresDataAndLeavesTheDesktopRunning() {
-        val id = create("name" to "备份", "codeSource" to "D:/work/code", "start" to true)
+        val id = create("name" to "备份", "start" to true)
         await(id, "running")
-        val home = row(id)["homeSource"] as String
+        val home = row(id)["dataVolume"] as String
         jdbcTemplate.update("UPDATE desktop_instance SET keyring_password = 'first-keyring' WHERE id = ?", id)
         engine.volumes[home] = "登录状态 v1"
 
@@ -197,8 +239,7 @@ class DesktopApiTest {
         awaitUntil { backups().size == 1 && statusOf(id) == "running" }
         val backup = backups().single()
         assertThat(backup).containsEntry("desktopName", "备份").containsEntry("remark", "升级前").containsEntry("operator", "admin")
-        // 宿主机目录不在备份范围内
-        assertThat(backup["targets"] as List<*>).containsExactly("用户数据", "技能目录", "共享桌面目录", "下载目录")
+        assertThat(backup["targets"] as List<*>).containsExactly("用户数据")
         assertThat(backup.toString()).doesNotContain("first-keyring")
         assertThat(engine.helpers).isEmpty()
 
@@ -213,7 +254,7 @@ class DesktopApiTest {
         awaitGone(id)
         val fresh = create("name" to "新电脑")
         assertThat(restore(fresh, backups().single()).statusCode).isEqualTo(HttpStatus.OK)
-        val target = row(fresh)["homeSource"] as String
+        val target = row(fresh)["dataVolume"] as String
         awaitUntil { engine.volumes[target] == "登录状态 v1" && statusOf(fresh) == "not_created" }
 
         val removed = restTemplate.exchangeJson("/api/desktop/backups/${backup["key"]}", HttpMethod.DELETE, null, admin)
@@ -241,7 +282,7 @@ class DesktopApiTest {
     fun damagedBackupIsRefusedBeforeAnythingIsTouched() {
         val id = create("name" to "损坏", "start" to true)
         await(id, "running")
-        val home = row(id)["homeSource"] as String
+        val home = row(id)["dataVolume"] as String
         engine.volumes[home] = "备份时"
         post("/api/desktop/instances/$id/backup")
         awaitUntil { backups().size == 1 && statusOf(id) == "running" }
@@ -272,18 +313,32 @@ class DesktopApiTest {
         assertThat(engine.containers.values).noneMatch { it.running }
     }
 
+    /** 旧版备份按目录分成几份，恢复后都在同一个数据卷里；尚未合并的旧目录属于被覆盖的数据。 */
     @Test
-    fun restoreRefusesToOverwriteVolumesOfOtherDesktops() {
-        val id = create("name" to "甲", "codeSource" to "team_code", "start" to true)
+    fun backupsWithSeparateDirectoriesCanStillBeRestored() {
+        val id = create("name" to "旧备份", "start" to true)
         await(id, "running")
+        val volume = row(id)["dataVolume"] as String
+        jdbcTemplate.update("UPDATE desktop_instance SET import_sources = '/workspace/code=old_code' WHERE id = ?", id)
+        engine.volumes += mapOf(volume to "主目录", "old_code" to "代码")
         post("/api/desktop/instances/$id/backup")
         awaitUntil { backups().size == 1 && statusOf(id) == "running" }
-        create("name" to "乙", "codeSource" to "team_code")
+        assertThat(backups().single()["targets"] as List<*>).containsExactly("用户数据", "代码目录")
 
-        assertThat(restore(id, backups().single()).body!!["message"] as String).contains("team_code", "「乙」")
+        engine.volumes[volume] = "后来的内容"
+        jdbcTemplate.update("UPDATE desktop_instance SET import_sources = '/skills=old_code' WHERE id = ?", id)
+        assertThat(restore(id, backups().single()).statusCode).isEqualTo(HttpStatus.OK)
+        awaitUntil { engine.volumes[volume] == "主目录+代码" && statusOf(id) == "running" }
+        assertThat(row(id)["importSources"]).isNull()
+    }
+
+    @Test
+    fun invalidBackupRequestsAreRefused() {
+        val id = create("name" to "没启动过")
         assertThat(restore(id, mapOf("key" to "../../etc")).body!!["message"]).isEqualTo("备份不存在或已删除")
-        val never = create("name" to "没启动过")
-        assertThat(post("/api/desktop/instances/$never/backup").body!!["message"] as String).contains("没有启动过")
+        assertThat(post("/api/desktop/instances/$id/backup").body!!["message"] as String).contains("没有启动过")
+        jdbcTemplate.update("UPDATE desktop_instance SET applied_hash = 'x', import_sources = '/workspace/code=D:/code' WHERE id = ?", id)
+        assertThat(post("/api/desktop/instances/$id/backup", mapOf("remark" to "再试")).body!!["message"] as String).contains("宿主机目录没有合并")
     }
 
     @Test
@@ -411,18 +466,20 @@ class DesktopApiTest {
 
         assertThat(engine.containers).isEqualTo(before)
         assertThat(row(id)).containsEntry("hostname", "nina-desktop").containsEntry("httpsPort", 3001).containsEntry("proxyPort", 17890)
-            .containsEntry("homeSource", "desktop_config").containsEntry("memoryMb", 16384).containsEntry("microphone", true).containsEntry("hostAccess", true)
+            .containsEntry("dataVolume", "desktop_config").containsEntry("memoryMb", 16384).containsEntry("microphone", true).containsEntry("hostAccess", true)
         assertThat(dataOf(post("/api/desktop/instances/$id/connection").body)).containsEntry("loginPassword", "legacy-password-0001")
         assertThat(runtime(id)).containsEntry("status", "running").containsEntry("pendingRestart", false)
         assertThat(listDataOf(restTemplate.getJson("/api/desktop/adoption", admin).body)).isEmpty()
 
-        // 改配置并重启后按数据库重建，数据卷、端口和钥匙环口令都沿用
+        // 改配置并重启后按数据库重建，数据卷、端口和钥匙环口令都沿用，其余目录合并进来
+        engine.volumes += mapOf("desktop_config" to "登录状态", "legacy_scratch-code" to "代码")
         update(id, "memoryMb" to 8192)
         operate(id, "restart")
         await(id, "running")
         assertThat(engine.containers.keys).doesNotContainAnyElementsOf(before.keys)
         val desktop = managed().single { it.name.endsWith("desktop") }
-        assertThat(desktop.mounts["/config"]).isEqualTo("desktop_config")
+        assertThat(desktop.mounts).isEqualTo(mapOf("/config" to "desktop_config"))
+        assertThat(engine.volumes["desktop_config"]).isEqualTo("登录状态+代码")
         assertThat(engine.specs[desktop.id]!!.files.single().content).isEqualTo("legacy-keyring")
         assertThat(managed().single { it.name.endsWith("gateway") }.ports[3000]).isEqualTo(PortMapping("0.0.0.0", 3000))
         assertThat(row(id)["composeProject"]).isNull()
@@ -437,7 +494,7 @@ class DesktopApiTest {
 
         assertThat(listDataOf(restTemplate.getJson("/api/desktop/adoption", admin).body).single()).containsEntry("project", "legacy")
         val id = (dataOf(post("/api/desktop/adoption", mapOf("project" to "legacy", "name" to "接入的桌面")).body)["id"] as Number).toLong()
-        assertThat(row(id)).containsEntry("memoryMb", 16384).containsEntry("homeSource", "desktop_config")
+        assertThat(row(id)).containsEntry("memoryMb", 16384).containsEntry("dataVolume", "desktop_config")
 
         operate(id, "stop")
         await(id, "stopped")
@@ -458,6 +515,9 @@ class DesktopApiTest {
         remove(id, "RECORD")
         awaitGone(id)
         assertThat(engine.containers.values).hasSize(2).allMatch { it.running }
+        // 容器还在使用原来的数据，不能交给别的桌面
+        engine.volumes["desktop_config"] = "登录状态"
+        assertThat(mapList(options()["retained"])).isEmpty()
 
         val own = create("name" to "自建")
         val refused = restTemplate.exchangeJson("/api/desktop/instances/$own?scope=RECORD", HttpMethod.DELETE, null, admin)
@@ -573,6 +633,8 @@ class DesktopApiTest {
         assertThat(response.statusCode).describedAs("${response.body}").isEqualTo(HttpStatus.OK)
         return dataOf(response.body)["restartRequired"] as Boolean
     }
+
+    private fun options(): JsonMap = dataOf(restTemplate.getJson("/api/desktop/instances/options", admin).body)
 
     private fun backups(): List<JsonMap> = listDataOf(restTemplate.getJson("/api/desktop/backups", admin).body)
 

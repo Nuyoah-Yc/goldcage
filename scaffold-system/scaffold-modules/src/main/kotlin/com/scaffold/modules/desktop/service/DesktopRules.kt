@@ -18,13 +18,7 @@ object DesktopRules {
     private val LOGIN_USER = Regex("[A-Za-z0-9._-]{1,32}")
     private val LOGIN_PASSWORD = Regex("[A-Za-z0-9._~-]{16,128}")
     private val PROXY_HOST = Regex("[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
-    private val IMAGE = Regex("[a-z0-9][a-zA-Z0-9._/:@-]{0,254}")
-    private val HOST_PATH = Regex("([A-Za-z]:/|/)[^\\x00-\\x1f:*?\"<>|]+")
     private val ORIGIN = Regex("https?://[A-Za-z0-9.-]+(:\\d{1,5})?")
-
-    /** 挂进桌面会直接交出宿主机控制权或密钥的位置。 */
-    private val FORBIDDEN_PATHS = listOf("/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/bin", "/sbin", "/usr", "/lib", "/run", "/var/run", "/var/lib/docker")
-    private val FORBIDDEN_NAMES = setOf("docker.sock", ".ssh", ".gnupg", ".aws", ".kube", ".docker")
 
     private const val NAMES = "alex amy andrew anna ben beth brian carlos chris claire daniel david diana emily emma eric ethan grace hannah henry isaac " +
         "jack james jason jenny jessica john jordan josh julia kate kevin kyle laura leo linda lucas luke maria mark matt maya megan michael mike nate nick " +
@@ -43,13 +37,15 @@ object DesktopRules {
 
     fun randomKey(): String = ByteArray(6).also(random::nextBytes).joinToString("") { "%02x".format(it) }
 
+    /** 卷名在桌面内的挂载信息里可见，所以用通用名字。 */
+    fun volumeName(instanceKey: String): String = "desktop_data_$instanceKey"
+
     private fun pick(values: List<String>): String = values[random.nextInt(values.size)]
 
     /** 把请求中出现的字段合并到 [row]；未传的保持原值。 */
     fun merge(row: DesktopInstance, request: DesktopWriteRequest) {
         request.name?.let { row.instanceName = it.trim() }
         request.remark?.let { row.remark = trimToNull(it) }
-        trimToNull(request.image)?.let { row.image = it }
         trimToNull(request.hostname)?.let { row.hostname = it.lowercase() }
         trimToNull(request.timezone)?.let { row.timezone = it }
         trimToNull(request.pageTitle)?.let { row.pageTitle = it }
@@ -70,11 +66,6 @@ object DesktopRules {
         request.hostAccess?.let { row.hostAccess = it }
         request.microphone?.let { row.microphone = it }
         request.webcam?.let { row.webcam = it }
-        trimToNull(request.homeSource)?.let { row.homeSource = normalizeSource(it) }
-        trimToNull(request.skillsSource)?.let { row.skillsSource = normalizeSource(it) }
-        trimToNull(request.desktopSource)?.let { row.desktopSource = normalizeSource(it) }
-        trimToNull(request.downloadsSource)?.let { row.downloadsSource = normalizeSource(it) }
-        trimToNull(request.codeSource)?.let { row.codeSource = normalizeSource(it) }
     }
 
     /** 容器里的 127.0.0.1 是容器自己；用户填本机地址时换成宿主机的别名。 */
@@ -93,7 +84,6 @@ object DesktopRules {
         require(row.instanceName.isNotEmpty()) { "桌面名称不能为空" }
         require(row.instanceName.length <= 50) { "桌面名称不能超过 50 个字符" }
         require((row.remark?.length ?: 0) <= 500) { "备注不能超过 500 个字符" }
-        require(IMAGE.matches(row.image)) { "镜像名称格式不正确" }
         require(HOSTNAME.matches(row.hostname)) { "主机名只能使用小写字母、数字和连字符，且不能以连字符开头或结尾" }
         require(ZONE.matches(row.timezone) && row.timezone in ZoneId.getAvailableZoneIds()) { "时区无效，请使用 IANA 时区名，如 America/New_York" }
         require(row.pageTitle.length <= 50 && row.pageTitle.none { it.isISOControl() }) { "页面标题不能超过 50 个字符" }
@@ -109,8 +99,7 @@ object DesktopRules {
         require(LOGIN_USER.matches(row.loginUser)) { "登录账号只能使用英文字母、数字和 . _ -，最多 32 位" }
         require(LOGIN_PASSWORD.matches(row.loginPassword)) { "登录密码为 16 到 128 位，只能使用英文字母、数字和 . _ ~ -" }
         validateProxy(row)
-        row.sources().forEach { (target, source) -> validateSource(target, source) }
-        require(row.sources().values.map { it.lowercase() }.distinct().size == row.sources().size) { "各目录的存放位置不能重复" }
+        require(isVolumeName(row.dataVolume)) { "数据卷名称格式不正确：${row.dataVolume}" }
     }
 
     private fun validateProxy(row: DesktopInstance) {
@@ -118,17 +107,6 @@ object DesktopRules {
         if (row.proxyType == ProxyType.DIRECT) return
         require(PROXY_HOST.matches(row.proxyHost.orEmpty())) { "代理地址格式不正确" }
         require(row.proxyPort in 1..65_535) { "代理端口要在 1 到 65535 之间" }
-    }
-
-    private fun validateSource(target: String, source: String) {
-        if (isVolumeName(source)) return
-        val path = source.lowercase()
-        require(source.length <= 500 && HOST_PATH.matches(source)) { "$target 的存放位置应为数据卷名，或宿主机目录的完整路径，如 D:/desktop/data" }
-        val segments = path.split('/').filter { it.isNotEmpty() }
-        require(".." !in segments) { "$target 的存放位置不能包含 .." }
-        require(segments.none { it in FORBIDDEN_NAMES } && FORBIDDEN_PATHS.none { path == it || path.startsWith("$it/") }) {
-            "$target 不能使用系统目录或存放密钥的目录：$source"
-        }
     }
 
     private fun requirePort(port: Int, label: String) = require(port in MIN_PORT..65_535) { "$label 要在 $MIN_PORT 到 65535 之间" }

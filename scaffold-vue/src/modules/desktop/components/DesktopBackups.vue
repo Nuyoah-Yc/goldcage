@@ -94,7 +94,7 @@ async function remove(item: DesktopBackup) {
 
 <template>
   <div class="stack">
-    <p class="desk-hint">备份包含登录状态、浏览器资料和存在数据卷里的文件，不包含宿主机目录和另外安装的系统软件。备份能直接登录里面的账号，请妥善保管。</p>
+    <p class="desk-hint">备份包含这台桌面的登录状态、浏览器资料和全部文件，不包含另外安装的系统软件。备份能直接登录里面的账号，请妥善保管。</p>
     <form class="desk-backup-new" @submit.prevent="backup">
       <TextInput v-model="remark" placeholder="备注，如：升级前" :maxlength="200" />
       <Button type="submit" variant="primary" icon="database" :loading="submitting && !restoring" :disabled="!ready">立即备份</Button>
@@ -108,7 +108,7 @@ async function remove(item: DesktopBackup) {
           <span class="adopt-line"><b class="tnum">{{ item.createdAt }}</b><span class="soft tnum">{{ formatSize(item.sizeBytes) }}</span></span>
           <span v-if="item.desktopKey !== row.instanceKey" class="cell-sub">来自「{{ item.desktopName }}」</span>
           <span v-if="item.remark" class="cell-sub">{{ item.remark }}</span>
-          <span class="cell-sub">{{ item.targets.join('、') }} · {{ item.operator }}</span>
+          <span class="cell-sub">{{ item.operator }}</span>
         </div>
         <div class="row-actions">
           <Button size="sm" icon="refresh" :disabled="!ready" @click="restoring = item">恢复</Button>
@@ -122,7 +122,7 @@ async function remove(item: DesktopBackup) {
     <Modal :open="Boolean(restoring)" title="恢复备份" :width="520" @close="restoring = null">
       <form class="form-grid" novalidate @submit.prevent="restore">
         <p class="desk-hint span-2">
-          「{{ row.name }}」现有的{{ shown?.targets.join('、') }}会被清空，换成 {{ shown?.createdAt }} {{ shown && shown.desktopKey !== row.instanceKey ? `「${shown.desktopName}」` : '' }}的备份，无法撤销。
+          「{{ row.name }}」现有的登录状态和全部文件会被清空，换成 {{ shown?.createdAt }} {{ shown && shown.desktopKey !== row.instanceKey ? `「${shown.desktopName}」` : '' }}的备份，无法撤销。
           需要保留现在的数据时，请先备份一次。{{ running ? '桌面会关闭，恢复后自动重新启动。' : '' }}恢复过程不能中途取消。
         </p>
         <Field :label="`输入桌面名称「${row.name}」以确认`" span>

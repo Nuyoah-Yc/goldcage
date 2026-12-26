@@ -118,7 +118,7 @@ const config = computed(() => {
   const row = shown.value
   if (!row) return []
   return [
-    { label: '桌面镜像', value: row.image },
+    { label: '桌面镜像', value: props.runtime?.desktop?.image ?? '启动时使用统一的桌面镜像' },
     { label: '主机名', value: row.hostname },
     { label: '时区', value: row.timezone },
     { label: '内存 / CPU 上限', value: `${row.memoryMb / 1024} GB / ${row.cpuLimit ? `${row.cpuLimit} 核` : '不限制'}` },
@@ -128,8 +128,8 @@ const config = computed(() => {
     { label: '访问宿主机', value: row.hostAccess ? '允许' : '已隔离' },
     { label: '显示缩放', value: `${row.scale} 倍` },
     { label: '设备转发', value: [row.microphone && '麦克风', row.webcam && '摄像头'].filter(Boolean).join('、') || '关闭' },
-    { label: '用户数据', value: row.homeSource, wide: true },
-    { label: '代码 / 下载 / 共享桌面 / 技能目录', value: [row.codeSource, row.downloadsSource, row.desktopSource, row.skillsSource].join('\n'), wide: true },
+    { label: '数据卷', value: row.dataVolume, wide: true },
+    ...(row.importSources ? [{ label: '重启后合并进数据卷的旧目录', value: row.importSources.replace(/=/g, ' ← '), wide: true }] : []),
     ...(row.composeProject ? [{ label: '来源', value: `由 Compose 项目 ${row.composeProject} 接入，按新配置重启后转为由数据库管理`, wide: true }] : []),
     ...(row.remark ? [{ label: '备注', value: row.remark, wide: true }] : []),
     { label: '创建', value: `${row.createBy} · ${row.createTime}` },
@@ -139,7 +139,7 @@ const config = computed(() => {
 </script>
 
 <template>
-  <Drawer :open="Boolean(row)" :title="shown?.name" :sub="shown ? `${shown.hostname} · ${shown.image}` : ''" :width="680" @close="emit('close')">
+  <Drawer :open="Boolean(row)" :title="shown?.name" :sub="shown?.hostname" :width="680" @close="emit('close')">
     <template v-if="shown">
       <div class="drawer-toolbar">
         <Segmented v-model="tab" label="详情内容" :options="tabs" />

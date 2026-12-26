@@ -7,7 +7,6 @@ import java.math.BigDecimal
  *
  * @property name 桌面名称
  * @property remark 备注
- * @property image 桌面镜像，须为本机已构建的桌面镜像
  * @property hostname 桌面主机名；新增时留空自动生成
  * @property timezone IANA 时区名
  * @property pageTitle 浏览器标签页标题
@@ -28,17 +27,12 @@ import java.math.BigDecimal
  * @property hostAccess 是否允许桌面访问宿主机与局域网
  * @property microphone 是否按需转发麦克风
  * @property webcam 是否按需转发摄像头
- * @property homeSource 用户数据的存放位置：数据卷名或宿主机目录；新增时留空自动创建数据卷
- * @property skillsSource /skills 的存放位置，规则同上
- * @property desktopSource /workspace/Desktop 的存放位置，规则同上
- * @property downloadsSource /workspace/Downloads 的存放位置，规则同上
- * @property codeSource /workspace/code 的存放位置，规则同上
+ * @property retained 继续使用已删除桌面保留下来的数据，值为那台桌面的主键（仅新增）；留空自动创建数据卷
  * @property start 新增后是否立即启动（仅新增）
  */
 data class DesktopWriteRequest(
     val name: String? = null,
     val remark: String? = null,
-    val image: String? = null,
     val hostname: String? = null,
     val timezone: String? = null,
     val pageTitle: String? = null,
@@ -59,11 +53,7 @@ data class DesktopWriteRequest(
     val hostAccess: Boolean? = null,
     val microphone: Boolean? = null,
     val webcam: Boolean? = null,
-    val homeSource: String? = null,
-    val skillsSource: String? = null,
-    val desktopSource: String? = null,
-    val downloadsSource: String? = null,
-    val codeSource: String? = null,
+    val retained: Long? = null,
     val start: Boolean? = null,
 )
 

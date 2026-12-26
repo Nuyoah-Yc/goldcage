@@ -142,6 +142,9 @@ interface ContainerEngine {
     /** 删除网络；不存在时不报错。 */
     fun removeNetwork(name: String)
 
+    /** 本机全部数据卷的名称。 */
+    fun volumes(): Set<String>
+
     /** 删除数据卷；不存在时不报错。 */
     fun removeVolume(name: String)
 

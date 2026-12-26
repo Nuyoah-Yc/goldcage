@@ -42,14 +42,13 @@ interface DesktopMapper {
     @Select(
         """
         <script>
-        SELECT t.id, t.instance_key AS "instanceKey", t.instance_name AS "name", t.remark, t.image, t.hostname, t.timezone, t.page_title AS "pageTitle",
+        SELECT t.id, t.instance_key AS "instanceKey", t.instance_name AS "name", t.remark, t.hostname, t.timezone, t.page_title AS "pageTitle",
                t.scale, t.memory_mb AS "memoryMb", t.cpu_limit AS "cpuLimit",
                t.lan_access AS "lanAccess", t.http_port AS "httpPort", t.https_port AS "httpsPort", t.allowed_origins AS "allowedOrigins",
                t.login_user AS "loginUser", t.proxy_type AS "proxyType", t.proxy_host AS "proxyHost", t.proxy_port AS "proxyPort",
                t.proxy_username AS "proxyUsername", (COALESCE(t.proxy_password, '') != '') AS "proxyPasswordSet",
                t.host_access AS "hostAccess", t.microphone, t.webcam,
-               t.home_source AS "homeSource", t.skills_source AS "skillsSource", t.desktop_source AS "desktopSource",
-               t.downloads_source AS "downloadsSource", t.code_source AS "codeSource",
+               t.data_volume AS "dataVolume", t.import_sources AS "importSources",
                t.compose_project AS "composeProject", t.create_by AS "createBy",
                to_char(t.create_time, 'YYYY-MM-DD HH24:MI') AS "createTime",
                to_char(t.update_time, 'YYYY-MM-DD HH24:MI') AS "updateTime"
@@ -83,18 +82,18 @@ interface DesktopMapper {
     @Insert(
         """
         INSERT INTO desktop_instance (
-            instance_key, instance_name, remark, image, hostname, timezone, page_title, scale, memory_mb, cpu_limit,
+            instance_key, instance_name, remark, hostname, timezone, page_title, scale, memory_mb, cpu_limit,
             lan_access, http_port, https_port, allowed_origins, login_user, login_password, keyring_password,
             proxy_type, proxy_host, proxy_port, proxy_username, proxy_password, host_access, microphone, webcam,
-            home_source, skills_source, desktop_source, downloads_source, code_source,
+            data_volume, import_sources,
             compose_project, applied_hash, desired_running, create_by, update_by)
         VALUES (
-            #{row.instanceKey}, #{row.instanceName}, #{row.remark}, #{row.image}, #{row.hostname}, #{row.timezone}, #{row.pageTitle},
+            #{row.instanceKey}, #{row.instanceName}, #{row.remark}, #{row.hostname}, #{row.timezone}, #{row.pageTitle},
             #{row.scale}, #{row.memoryMb}, #{row.cpuLimit},
             #{row.lanAccess}, #{row.httpPort}, #{row.httpsPort}, #{row.allowedOrigins}, #{row.loginUser}, #{row.loginPassword},
             #{row.keyringPassword}, #{row.proxyType}, #{row.proxyHost}, #{row.proxyPort}, #{row.proxyUsername}, #{row.proxyPassword},
             #{row.hostAccess}, #{row.microphone}, #{row.webcam},
-            #{row.homeSource}, #{row.skillsSource}, #{row.desktopSource}, #{row.downloadsSource}, #{row.codeSource},
+            #{row.dataVolume}, #{row.importSources},
             #{row.composeProject}, #{row.appliedHash}, #{row.desiredRunning}, #{operator}, #{operator})
         """
     )
@@ -105,15 +104,13 @@ interface DesktopMapper {
     @Update(
         """
         UPDATE desktop_instance
-        SET instance_name = #{row.instanceName}, remark = #{row.remark}, image = #{row.image}, hostname = #{row.hostname},
+        SET instance_name = #{row.instanceName}, remark = #{row.remark}, hostname = #{row.hostname},
             timezone = #{row.timezone}, page_title = #{row.pageTitle}, scale = #{row.scale}, memory_mb = #{row.memoryMb},
             cpu_limit = #{row.cpuLimit}, lan_access = #{row.lanAccess}, http_port = #{row.httpPort}, https_port = #{row.httpsPort},
             allowed_origins = #{row.allowedOrigins}, login_user = #{row.loginUser}, login_password = #{row.loginPassword},
             proxy_type = #{row.proxyType}, proxy_host = #{row.proxyHost}, proxy_port = #{row.proxyPort},
             proxy_username = #{row.proxyUsername}, proxy_password = #{row.proxyPassword}, host_access = #{row.hostAccess},
-            microphone = #{row.microphone}, webcam = #{row.webcam},
-            home_source = #{row.homeSource}, skills_source = #{row.skillsSource}, desktop_source = #{row.desktopSource},
-            downloads_source = #{row.downloadsSource}, code_source = #{row.codeSource}, update_by = #{operator}
+            microphone = #{row.microphone}, webcam = #{row.webcam}, update_by = #{operator}
         WHERE id = #{row.id} AND deleted = 0
         """
     )
@@ -129,9 +126,29 @@ interface DesktopMapper {
     @Update("UPDATE desktop_instance SET last_error = #{error} WHERE id = #{id}")
     fun updateError(@Param("id") id: Long, @Param("error") error: String?): Int
 
-    /** 恢复备份后换成备份里的钥匙环口令，否则恢复出来的登录状态无法解锁。 */
-    @Update("UPDATE desktop_instance SET keyring_password = #{password} WHERE id = #{id}")
-    fun updateKeyring(@Param("id") id: Long, @Param("password") password: String?): Int
+    /**
+     * 已用备份覆盖数据：换成备份里的钥匙环口令，否则恢复出来的登录状态无法解锁；旧目录属于被覆盖的数据，不再合并。
+     * 清空配置摘要，让下次启动按新的挂载方式重建容器。
+     */
+    @Update("UPDATE desktop_instance SET keyring_password = #{password}, import_sources = NULL, applied_hash = NULL WHERE id = #{id}")
+    fun updateRestored(@Param("id") id: Long, @Param("password") password: String?): Int
+
+    @Update("UPDATE desktop_instance SET import_sources = NULL WHERE id = #{id}")
+    fun clearImports(@Param("id") id: Long): Int
+
+    /** 数据权限范围内已删除、数据卷没有被现有桌面使用的桌面，最近删除的在前；数据卷是否还在由调用方核对。 */
+    @Select(
+        """
+        <script>
+        SELECT t.* FROM desktop_instance t
+        LEFT JOIN sys_user cu ON lower(cu.username) = lower(t.create_by) AND cu.deleted = 0
+        WHERE t.deleted = 1 AND NOT EXISTS (SELECT 1 FROM desktop_instance o WHERE o.deleted = 0 AND o.data_volume = t.data_volume)
+        """ + DataScopeSql.OWNER + "cu.id" + DataScopeSql.DEPT + "cu.dept_id" + DataScopeSql.END + """
+        ORDER BY t.update_time DESC, t.id DESC
+        </script>
+        """
+    )
+    fun selectDeleted(@Param("scope") scope: DataScopeCriteria): List<DesktopInstance>
 
     /** 数据权限范围内的账号（小写）。备份按所属桌面的创建人过滤，桌面删除后仍然适用。 */
     @Select("<script>SELECT lower(cu.username) FROM sys_user cu WHERE cu.deleted = 0 " + DataScopeSql.OWNER + "cu.id" + DataScopeSql.DEPT + "cu.dept_id" + DataScopeSql.END + "</script>")
