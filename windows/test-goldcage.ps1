@@ -20,7 +20,7 @@ function Read-Host { throw '不应该询问宿主机代理' }
 function Test-Proxy { throw '不应该探测宿主机代理' }
 function python {
     Assert-Condition ($args.Count -eq 3 -and $args[0] -eq '-B' -and $args[1] -eq (Join-Path $Root 'mihomo/native.py')) '原生 Mihomo 命令参数不符'
-    if ($args[2] -eq 'stop') { Assert-Condition $script:stopped '应先停止 Docker 再停止原生网关' }
+    if ($args[2] -eq 'stop' -and $script:dockerRunning) { Assert-Condition $script:stopped '应先停止 Docker 再停止原生网关' }
     $script:nativeCalls += $args[2]
     $script:LASTEXITCODE = $script:nativeExit
 }
@@ -43,6 +43,7 @@ function docker {
             Assert-Condition (($input | Out-String).Contains($script:settings.Password)) '未通过标准输入传入密码'
             return $script:statusCode
         }
+        'info' { if (-not $script:dockerRunning) { $script:LASTEXITCODE = 1 } }
         'volume create *' {}
         'compose pull --ignore-buildable' { $script:LASTEXITCODE = 1 }
         'compose stop' { $script:stopped = $true }
@@ -52,6 +53,7 @@ function docker {
     }
 }
 
+$dockerRunning = $true
 $Root = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 $EnvFile = Join-Path $Root '.env'
 $override = Join-Path $Root 'compose.override.yaml'
@@ -61,7 +63,7 @@ $hostTemplate = Join-Path $proxyDir 'sing-box.json.example'
 $defaultConfig = Join-Path $proxyDir 'sing-box.json'
 $customConfig = Join-Path $Root 'other gateway.json'
 $saved = @{}
-foreach ($key in 'DESKTOP_USER','DESKTOP_PASSWORD','DESKTOP_PORT','DESKTOP_BIND','DESKTOP_HTTPS_PORT','DESKTOP_ALLOWED_ORIGINS','DESKTOP_IMAGE','BOX_HOSTNAME','COMPOSE_PROFILES','SINGBOX_CONFIG','MIHOMO_WINDOWS') {
+foreach ($key in 'DESKTOP_USER','DESKTOP_PASSWORD','DESKTOP_PORT','DESKTOP_BIND','DESKTOP_HTTPS_PORT','DESKTOP_ALLOWED_ORIGINS','DESKTOP_IMAGE','BOX_HOSTNAME','COMPOSE_PROFILES','SINGBOX_CONFIG','MIHOMO_WINDOWS','CODE_DIR') {
     $saved[$key] = [Environment]::GetEnvironmentVariable($key)
 }
 New-Item -ItemType Directory -Path $Root | Out-Null
@@ -71,7 +73,12 @@ try {
     $env:MIHOMO_WINDOWS = $null
     [IO.File]::WriteAllLines($EnvFile, @('DESKTOP_USER=desktop', 'DESKTOP_PASSWORD=', 'DATA_VOLUME=sample'))
     [IO.File]::WriteAllText($override, 'user override')
+    $env:CODE_DIR = 'C:/other-tool'
     $settings = Get-DesktopSettings 6>$null
+    Assert-Condition (-not $env:CODE_DIR) '同名环境变量不能覆盖 .env 中的共享目录'
+    Protect-EnvFile
+    $rules = (Get-Acl -LiteralPath $EnvFile).Access
+    Assert-Condition ($rules.Count -eq 3 -and -not ($rules | Where-Object IsInherited)) '.env 应只允许当前用户、系统和管理员访问'
     Assert-Condition ($settings.Password -cmatch '^[0-9a-f]{48}$') '自动生成密码格式错误'
     Assert-Condition ((Get-DesktopSettings 6>$null).Password -ceq $settings.Password) '重启改变了密码'
     Set-EnvValue DESKTOP_PASSWORD short
@@ -116,6 +123,12 @@ try {
     $statusCode = '200'
     $services = Get-GoldCageServices
     Assert-Condition ((Get-DesktopStatus $services $settings) -eq 'ready') '受保护的桌面应该可用'
+    Assert-Condition (-not (Test-NetworkDetached $services)) '没有启动时间时不应判定为断网'
+    $containers[0].State.StartedAt = '2026-01-01T00:00:01.123456789Z'
+    $containers[1].State.StartedAt = '2026-01-01T00:00:09.1Z'
+    Assert-Condition (-not (Test-NetworkDetached (Get-GoldCageServices))) '正常启动顺序不应判定为断网'
+    $containers[0].State.StartedAt = '2026-01-01T00:05:00Z'
+    Assert-Condition (Test-NetworkDetached (Get-GoldCageServices)) '网关单独重启后应判定为断网'
     Set-EnvValue COMPOSE_PROFILES 'other,mihomo'
     Set-EnvValue PROXY_URL 'http://example.invalid:1234'
     New-Item -ItemType Directory -Path $proxyDir | Out-Null
@@ -163,6 +176,10 @@ try {
     $stopped = $false
     Invoke-ExistingBox stop 6>$null
     Assert-Condition (($nativeCalls -join ',') -eq 'start,status,stop') 'Windows 网关控制调用顺序异常'
+    $dockerRunning = $false
+    Assert-Failure { Invoke-ExistingBox stop } 'Docker 没有运行'
+    Assert-Condition ($nativeCalls[-1] -eq 'stop' -and $nativeCalls.Count -eq 4) 'Docker 没有运行时也应停止原生网关'
+    $dockerRunning = $true
     $nativeExit = 1
     Assert-Failure { Invoke-WindowsMihomo start } 'Mihomo 执行 start 失败'
     Set-EnvValue MIHOMO_WINDOWS '0'

@@ -78,6 +78,7 @@ fi
 
 log "1/6 构建镜像（只用缓存里的层时几秒钟就好）"
 dc build -q desktop || fail "镜像构建失败，容器没有动"
+if mihomo_enabled; then dc build -q mihomo || fail "Mihomo 镜像构建失败，容器没有动"; fi
 
 NEW_ID="$(docker image inspect -f '{{.Id}}' "${IMG}")" || fail "找不到新镜像"
 log "当前容器镜像：${OLD_ID:-（没有现有桌面容器）}"

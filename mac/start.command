@@ -9,7 +9,10 @@ first_run_default
 ensure_docker
 ALLOW_ALL=1 instance_pick "${1:-}"
 if [ "$PICKED" = all ]; then
-  for i in $(instance_list); do start_instance "$i"; done
+  # 各套互不影响：一套启动失败，仍继续启动其余的
+  failed=""
+  for i in $(instance_list); do (NO_PAUSE=1; start_instance "$i") || failed="$failed $i"; done
+  [ -z "$failed" ] || fail "这些实例没有启动成功：$failed"
 else
   start_instance "$PICKED"
 fi

@@ -76,8 +76,9 @@ def settings():
         key, sep, value = line.partition("=")
         if sep and key in ("MIHOMO_PANEL_PORT", "MIHOMO_DASHBOARD_PORT", "MIHOMO_SECRET"):
             values[key] = value.strip().strip("\"'")
-    m.PANEL_PORT = int(values.get("MIHOMO_PANEL_PORT", 9091))
-    m.DASHBOARD_PORT = int(values.get("MIHOMO_DASHBOARD_PORT", 9092))
+    # 与 Compose 一致：留空等于使用默认端口。
+    m.PANEL_PORT = int(values.get("MIHOMO_PANEL_PORT") or 9091)
+    m.DASHBOARD_PORT = int(values.get("MIHOMO_DASHBOARD_PORT") or 9092)
     token = values.get("MIHOMO_SECRET", "")
     if len(token) < 24 or not token.isascii():
         raise SystemExit("请在 .env 设置独立的 MIHOMO_SECRET，至少 24 位 ASCII 字符。")
@@ -116,19 +117,26 @@ def ready(token):
         return False
 
 
+def preflight():
+    # Never attach to a different local core or reuse its controller.
+    for port in (m.PANEL_PORT, m.DASHBOARD_PORT, m.MIXED_PORT, 19090):
+        with socket.socket() as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                sock.bind(("127.0.0.1", port))
+            except OSError:
+                raise SystemExit(f"端口 {port} 已被其他程序占用，请关闭该程序，或在 .env 修改 Mihomo 的端口。") from None
+    if sha256(m.ENGINE) != EXE_SHA256:
+        raise SystemExit("Mihomo 内核与当前版本不符或已损坏，请重新运行 python -B mihomo/install_windows.py。")
+
+
 def serve(token):
     lock = acquire()
     if lock is None:
         return
     with lock:
         STOP.unlink(missing_ok=True)
-        # Never attach to a different local core or reuse its controller.
-        for port in (m.PANEL_PORT, m.DASHBOARD_PORT, m.MIXED_PORT, 19090):
-            with socket.socket() as sock:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-                sock.bind(("127.0.0.1", port))
-        if sha256(m.ENGINE) != EXE_SHA256:
-            raise SystemExit("Mihomo 文件校验失败。")
+        preflight()
         for name in ("ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY"):
             os.environ.pop(name, None)
         m.serve(token, STOP.exists, Adapter().changed)
@@ -157,6 +165,8 @@ def main():
         serve(token)
         return
     if action == "start" and not running():
+        # The child has no console. Report the reason here instead of a generic timeout.
+        preflight()
         child = subprocess.Popen(
             [sys.executable, "-B", "-X", "utf8", str(Path(__file__).resolve()), "serve"],
             cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

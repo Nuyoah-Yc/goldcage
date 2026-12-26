@@ -13,6 +13,7 @@ usage() {
   init [--proxy [主机:]端口 | --mihomo]   初始化配置，不启动容器
   start      补齐配置、按需构建并启动，默认使用宿主机混合代理端口 7890
   status     查看容器状态
+  logs       查看桌面和网关最近的日志
   check      运行桌面自检
   update     更新桌面应用和 CLI
   rebuild    重新构建并应用镜像，请先备份数据并保存工作
@@ -28,7 +29,7 @@ unset PROXY_URL DESKTOP_IMAGE BOX_SCALE BOX_TZ UI_TITLE MEM_LIMIT SELKIES_USE_CS
 unset SELKIES_MICROPHONE_ON_START SELKIES_WEBCAM_ON_START
 
 init_config() {
-  local host=host.docker.internal port=7890 profile="" config template secret proxy
+  local host=host.docker.internal port=7890 profile="" config template proxy
   case "${1:-}" in
     --proxy)
       [[ $# = 2 && "$2" =~ ^(([a-zA-Z0-9][a-zA-Z0-9.-]*):)?([1-9][0-9]{0,4})$ ]] ||
@@ -62,16 +63,10 @@ init_config() {
   [[ "$(get_env MIHOMO_WINDOWS)" != 1 ]] || fail "Linux 请使用 Compose Mihomo 模式，不能启用 MIHOMO_WINDOWS"
   ensure_hostname
   ensure_credentials
-  profile="$(get_env COMPOSE_PROFILES)"
   template=proxy/sing-box.json.example
-  if [[ ",$profile," == *,mihomo,* ]]; then
+  if mihomo_enabled; then
     template=proxy/sing-box.mihomo.json.example
-    secret="$(get_env MIHOMO_SECRET)"
-    if [ -z "$secret" ]; then
-      secret="$(openssl rand -hex 24)" || fail "无法生成订阅管理密钥"
-      set_env MIHOMO_SECRET "$secret"
-    fi
-    [ "${#secret}" -ge 24 ] || fail "MIHOMO_SECRET 至少需要 24 个字符"
+    ensure_mihomo_secret
   fi
   config="$(get_env SINGBOX_CONFIG)"; config="${config:-./proxy/sing-box.json}"
   if [ ! -e "$config" ] && [[ "$config" = ./proxy/sing-box.json || "$config" = proxy/sing-box.json ]]; then
@@ -91,13 +86,13 @@ init_config() {
     fi
   fi
   [[ -f "$config" && -r "$config" ]] || fail "请检查 .env 中 SINGBOX_CONFIG 指向的配置文件"
-  if [[ ",$profile," == *,mihomo,* ]] && ! grep -Eq '"server"[[:space:]]*:[[:space:]]*"mihomo"' "$config"; then
+  if mihomo_enabled && ! grep -Eq '"server"[[:space:]]*:[[:space:]]*"mihomo"' "$config"; then
     echo "提示：已启用订阅管理，但当前代理文件未指向 mihomo。请核对 SINGBOX_CONFIG。" >&2
   fi
 }
 
 deploy() {
-  local action="$1" image image_id volume port key dir panel
+  local action="$1" image image_id volume port key dir
   [[ -c /dev/net/tun ]] || fail "找不到 /dev/net/tun，请检查宿主机的 TUN 支持"
   command -v curl >/dev/null || fail "请先安装 curl"
   init_config
@@ -120,12 +115,9 @@ deploy() {
     [[ "$volume" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || fail "DATA_VOLUME 格式无效"
     docker volume create "$volume" >/dev/null || fail "无法创建桌面数据卷"
   fi
-  if [[ ",$(get_env COMPOSE_PROFILES)," == *,mihomo,* ]]; then
-    dc up -d --wait --wait-timeout 120 mihomo || fail "Mihomo 启动失败"
-    panel="$(get_env MIHOMO_PANEL_PORT)"
-    echo "订阅管理：http://127.0.0.1:${panel:-9091}/ （用户 admin，密钥见 .env 的 MIHOMO_SECRET）"
-  fi
+  if mihomo_enabled; then start_mihomo; fi
   dc up -d || fail "启动失败，请检查端口和代理配置"
+  reattach_desktop
   port="$(get_env DESKTOP_PORT)"; port="${port:-3000}"
   echo "等待桌面启动和登录验证..."
   wait_desktop "$port" 300 "$image_id" || fail "桌面未通过就绪检查。请用 status 检查容器状态。"
@@ -136,7 +128,7 @@ action="${1:-help}"
 case "$action" in
   help|-h|--help) usage; exit 0 ;;
   init) shift; init_config "$@"; echo "配置已就绪。运行 bash linux/goldcage.sh start 启动。"; exit 0 ;;
-  start|rebuild|status|check|update|stop) [ $# = 1 ] || fail "此命令不接受额外参数，请查看 help" ;;
+  start|rebuild|status|logs|check|update|stop) [ $# = 1 ] || fail "此命令不接受额外参数，请查看 help" ;;
   *) usage >&2; exit 2 ;;
 esac
 docker info >/dev/null 2>&1 || fail "请检查本机 Docker Engine 是否运行及当前用户的访问权限"
@@ -149,6 +141,7 @@ case "$action" in
     instance_use default || fail "请先运行 init 或 start"
     case "$action" in
       status) dc ps --all ;;
+      logs) dc logs --tail 80 net desktop ;;
       stop) dc stop ;;
       check|update) dc exec -T -u root desktop "/usr/local/bin/box-$action" ;;
     esac

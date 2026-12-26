@@ -7,6 +7,7 @@ readonly fixture
 trap 'rm -rf -- "$fixture"' EXIT
 mkdir -p "$fixture/mac" "$fixture/proxy" || exit 1
 cp mac/lib-*.sh mac/rebuild.command "$fixture/mac/" || exit 1
+cp proxy/sing-box*.example "$fixture/proxy/" || exit 1
 cd "$fixture" || exit 1
 export HOME="$PWD"
 unset ENV_FILE
@@ -35,6 +36,9 @@ docker() {
     "port net 3000/tcp") echo "${actual_http:-127.0.0.1:3000}" ;;
     "port net 3001/tcp") [ -n "${actual_https:-}" ] && echo "$actual_https" ;;
     "inspect -f {{.Image}} desk") echo current ;;
+    "inspect -f {{.State.StartedAt}} net") echo "$net_at" ;;
+    "inspect -f {{.State.StartedAt}} desk") echo 2026-01-01T00:00:09.1Z ;;
+    "compose -p goldcage --env-file .env -f compose.yaml -f compose.override.yaml restart desktop") restarted=$((restarted + 1)); echo restarted > restarted ;;
     "exec -i desk curl -q --config - "*)
       local line
       read -r line
@@ -70,6 +74,33 @@ expect test "$(get_env DATA_VOLUME)" = desktop-mock_config
 expect test "$(get_env MEM_LIMIT)" = 6g
 expect test "$(get_env DESKTOP_PASSWORD)" != "$first"
 for key in SKILLS_DIR DESKTOP_DIR DOWNLOADS_DIR CODE_DIR DATA_DIR; do expect test -z "$(get_env "$key")"; done
+
+# 拖进终端的路径会带反斜杠转义；带引号的原样保留
+expect test "$(clean_path '/Users/me/Data\ \(1\)\&x/ ')" = '/Users/me/Data (1)&x'
+expect test "$(clean_path '"/Users/me/a b"')" = '/Users/me/a b'
+
+# 默认实例使用内置 Mihomo 时，新实例要从普通模板开始，不能指向别人的 mihomo
+cp proxy/sing-box.mihomo.json.example proxy/sing-box.json
+expect new_instance other >/dev/null
+expect cmp -s instances/other/sing-box.json proxy/sing-box.json.example
+echo '{}' > proxy/sing-box.json
+
+# 启用内置 Mihomo 时，首次运行直接用它的网关模板，并补上管理密钥
+expect instance_use default
+set_env COMPOSE_PROFILES mihomo
+rm proxy/sing-box.json
+expect first_run_default
+expect cmp -s proxy/sing-box.json proxy/sing-box.mihomo.json.example
+expect ensure_mihomo_secret
+expect test "${#first}" = "$(get_env MIHOMO_SECRET | tr -d '\n' | wc -c | tr -d ' ')"
+set_env COMPOSE_PROFILES ''
+
+# 网关单独重启过才重启桌面
+restarted=0
+net_at=2026-01-01T00:00:01.99Z expect reattach_desktop
+expect test ! -e restarted
+net_at=2026-01-01T00:05:00Z expect reattach_desktop >/dev/null
+expect test -e restarted
 
 expect instance_use default
 expect read_credentials

@@ -43,12 +43,13 @@ cli_version() {
 
 update_cli() {
   local before after
-  if [ ! -x "$CLI" ]; then
-    log "正在安装 Claude Code CLI..."
+  # 首次开机时磁盘繁忙，版本检查可能超时，再试一次才认定损坏
+  if ! before="$(cli_version || { [ -x "$CLI" ] && cli_version; })"; then
+    if [ -e "$CLI" ]; then before=无法运行; else before=未安装; fi
+    # 更新中断或换过处理器架构会留下无法运行的文件，重新安装即可，登录状态不受影响
+    log "Claude Code CLI $before，正在安装..."
     install_cli >/dev/null 2>&1 || fail "Claude Code CLI 下载安装失败，请检查代理和数据卷写入权限。"
-    before=未安装
   else
-    before="$(cli_version)" || fail "现有 Claude Code CLI 无法运行，请检查数据卷和文件权限。"
     [ "$ENSURE_CLI" = 0 ] || return 0
     log "正在检查 Claude Code CLI 更新..."
     as_user timeout 300 "$CLI" update >/dev/null 2>&1 || fail "Claude Code CLI 更新失败，请检查代理或在桌面终端运行 claude update 排查。"
@@ -132,14 +133,10 @@ for pkg in "${pkgs[@]}"; do
 done
 apt-get clean >/dev/null 2>&1 || fail "apt 缓存清理失败。"
 
-# 即使 CLI 服务不可用，已升级的浏览器和桌面应用也要先更新策略与启动器。
-EXT_POLICY='{"ApplicationLocaleValue":"en-US","ForcedLanguages":["en-US","en"],"SpellcheckLanguage":["en-US"],"SyncTypesListDisabled":["preferences"],"ExtensionInstallForcelist":["fcoeoabgfenejglbffodgkkbkcdhcgfn;https://clients2.google.com/service/update2/crx"]}'
-for dir in /etc/opt/chrome/policies/managed /etc/chromium/policies/managed; do
-  mkdir -p "$dir" && printf '%s\n' "$EXT_POLICY" > "$dir/managed_policies.json" &&
-    rm -f "$dir/claudebox-extensions.json" || fail "浏览器托管策略写入失败。"
-done
+# 即使 CLI 服务不可用，已升级的浏览器和桌面应用也要先更新启动器。
+# 浏览器托管策略随镜像提供，这里不改写：过去各存一份，更新后会丢掉镜像里新加的设置（如软件 WebGL）。
 /usr/local/bin/box-launchers || fail "生成桌面启动器失败。"
-log "已刷新浏览器托管策略和应用启动器。"
+log "已刷新应用启动器。"
 # 各 CLI 独立更新，一项失败仍检查其余项目，并向宿主机报告失败。
 status=0
 (update_npm_cli "Codex CLI" /usr/local/bin/codex @openai/codex@latest) || status=1

@@ -11,5 +11,6 @@ echo "提示：数据目录改了以后，之前的登录状态不会自动搬�
 read -r -p "现在重启实例 $INSTANCE 让新目录生效？(Y/n) " yn
 if [[ "$yn" != [nN]* ]]; then
   dc down || fail "实例 $INSTANCE 停止失败，尚未应用新目录"
-  exec "$(dirname "$0")/start.command" "$INSTANCE"
+  # 前面已经切换到项目根目录，不能再用相对的 $0
+  exec mac/start.command "$INSTANCE"
 fi

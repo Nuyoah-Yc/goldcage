@@ -11,7 +11,7 @@ DEFAULT_DESKTOP_IMAGE="goldcage-desktop:3"
 # shellcheck source=lib-dirs.sh
 . mac/lib-dirs.sh   # get_env / set_env / setup_dirs，都作用于 $ENV_FILE
 
-fail() { echo; echo "✗ $*"; [ -t 0 ] && { echo "按回车关闭"; read -r; }; exit 1; }
+fail() { echo; echo "✗ $*"; [ -t 0 ] && [ "${NO_PAUSE:-0}" != 1 ] && { echo "按回车关闭"; read -r; }; exit 1; }
 
 instance_list() {
   echo default
@@ -46,7 +46,7 @@ verify_project() {
 # Linux 入口也复用此函数。平台默认值排在用户覆盖文件之前。
 dc() (
   local files=(-f compose.yaml) override
-  case "$1" in stop|down|up|start|exec) verify_project || return 1 ;; esac
+  case "$1" in stop|down|up|start|restart|exec) verify_project || return 1 ;; esac
   if [ "${USE_LINUX_ENGINE:-0}" = 1 ]; then files+=(-f linux/compose.linux.yaml); fi
   for override in compose.override.yaml compose.override.yml; do
     [ -f "$override" ] || continue
@@ -60,7 +60,9 @@ dc() (
   # 终端里的同名变量不能让实例串用密码或共享目录。
   unset DESKTOP_USER DESKTOP_PASSWORD SKILLS_DIR DESKTOP_DIR DOWNLOADS_DIR CODE_DIR
   unset DATA_DIR DATA_VOLUME DESKTOP_PORT DESKTOP_BIND DESKTOP_HTTPS_PORT DESKTOP_ALLOWED_ORIGINS
-  unset BOX_HOSTNAME SINGBOX_CONFIG
+  unset BOX_HOSTNAME SINGBOX_CONFIG BOX_TZ BOX_SCALE UI_TITLE MEM_LIMIT PROXY_URL
+  unset COMPOSE_PROFILES MIHOMO_SECRET HOST_PROXY_PORT MIHOMO_PANEL_PORT MIHOMO_DASHBOARD_PORT
+  unset SELKIES_USE_CSS_SCALING SELKIES_MICROPHONE_ON_START SELKIES_WEBCAM_ON_START
   case "$1" in
     stop|down|ps|config|exec)
       # 这些命令不会创建容器。允许旧配置在首次升级前停止和检查，不写回占位值。
@@ -115,6 +117,29 @@ ensure_credentials() {
   if [ "$generated" = 1 ] && [ -t 1 ]; then
     printf '首次生成的桌面密码：%s（请妥善保存，勿分享截图）\n' "$LOGIN_PASSWORD"
   fi
+}
+
+# ---------- 内置 Mihomo ----------
+
+mihomo_enabled() { [[ ",$(get_env COMPOSE_PROFILES)," == *,mihomo,* ]]; }
+
+# 管理密钥为空时自动生成；太短时 Mihomo 容器会反复重启，提前说明
+ensure_mihomo_secret() {
+  local secret
+  secret="$(get_env MIHOMO_SECRET)"
+  if [ -z "$secret" ]; then
+    secret="$(openssl rand -hex 24)" || fail "无法生成订阅管理密钥"
+    set_env MIHOMO_SECRET "$secret"
+  fi
+  [ "${#secret}" -ge 24 ] || fail "MIHOMO_SECRET 至少需要 24 个字符"
+}
+
+# 桌面的流量都经过它，没就绪时不能当作启动成功
+start_mihomo() {
+  local panel
+  dc up -d --wait --wait-timeout 120 mihomo || fail "Mihomo 启动失败"
+  panel="$(get_env MIHOMO_PANEL_PORT)"
+  echo "订阅管理：http://127.0.0.1:${panel:-9091}/ （用户 admin，密钥见 $ENV_FILE 的 MIHOMO_SECRET）"
 }
 
 port_of() { ( instance_use "$1" >/dev/null 2>&1 && p="$(get_env DESKTOP_PORT)" && echo "${p:-3000}" ); }
@@ -205,7 +230,9 @@ new_instance() {
   [ ! -e "$dir" ] || fail "实例 $name 已经存在：$dir"
 
   base_env=".env"; [ -f "$base_env" ] || base_env=".env.example"
-  base_sb="proxy/sing-box.json"; [ -f "$base_sb" ] || base_sb="proxy/sing-box.json.example"
+  base_sb="proxy/sing-box.json"
+  # 指向内置 Mihomo 的配置只在原来那套里可用，新实例从普通模板开始
+  if [ ! -f "$base_sb" ] || grep -Eq '"server"[[:space:]]*:[[:space:]]*"mihomo"' "$base_sb"; then base_sb="proxy/sing-box.json.example"; fi
   (umask 077; mkdir -p "$dir") || fail "无法创建 $dir"
   # 只沿用通用设置，避免把默认实例的登录凭据、数据或宿主机目录带入新实例。
   ( umask 077
@@ -293,7 +320,10 @@ first_run_default() {
     cp .env.example .env
     chmod 600 .env
   fi
-  if [ ! -f proxy/sing-box.json ] && [ -f proxy/sing-box.json.example ]; then
+  if [ ! -f proxy/sing-box.json ] && [ -z "$(ENV_FILE=.env; get_env SINGBOX_CONFIG)" ] && (ENV_FILE=.env; mihomo_enabled); then
+    # 使用内置 Mihomo 时流量必须先到它那里，不询问宿主机代理
+    cp proxy/sing-box.mihomo.json.example proxy/sing-box.json && chmod 644 proxy/sing-box.json || fail "无法创建内置 Mihomo 的网关配置"
+  elif [ ! -f proxy/sing-box.json ] && [ -f proxy/sing-box.json.example ]; then
     # 先写到临时文件，填完才放到位：中途关掉窗口的话，下次还会重新询问
     local tmp; tmp="$(mktemp)"
     cp proxy/sing-box.json.example "$tmp"
@@ -363,6 +393,20 @@ desktop_ready() {
   [ "$http" = 200 ]
 }
 
+# 桌面共用网关的网络。网关单独重启过（如异常退出后被 Docker 拉起），桌面仍连着失效的旧网络，
+# 而 compose up 看到两个容器都在运行，不会处理，需要重启桌面。
+reattach_desktop() {
+  local net desktop net_at desktop_at
+  net="$(dc ps --status running -q net 2>/dev/null)" && [ -n "$net" ] || return 0
+  desktop="$(dc ps --status running -q desktop 2>/dev/null)" && [ -n "$desktop" ] || return 0
+  net_at="$(docker inspect -f '{{.State.StartedAt}}' "$net" 2>/dev/null)" || return 0
+  desktop_at="$(docker inspect -f '{{.State.StartedAt}}' "$desktop" 2>/dev/null)" || return 0
+  # 只比较到秒，格式固定，可以按文字比较先后
+  [[ "${net_at:0:19}" > "${desktop_at:0:19}" ]] || return 0
+  echo "网关单独重启过，正在重启桌面以恢复网络..."
+  dc restart desktop || fail "桌面重启失败，请检查上面的 Docker 报错"
+}
+
 wait_desktop() {
   local start=$SECONDS
   while [ $((SECONDS - start)) -lt "$2" ]; do
@@ -386,9 +430,9 @@ start_instance() {
   ensure_credentials
   img="$(get_env DESKTOP_IMAGE)"; img="${img:-$DEFAULT_DESKTOP_IMAGE}"
   image_id="$(docker image inspect -f '{{.Id}}' "$img" 2>/dev/null)" || image_id=""
-  # 旧版本镜像或免密桌面交给 compose up 更新。
-  if [ -n "$image_id" ] && desktop_ready "$port" "$image_id"; then
-    echo "实例 $INSTANCE 已在运行，正在打开桌面..."
+  # 旧版本镜像或免密桌面交给 compose up 更新。使用内置 Mihomo 时也走完整流程，确认它就绪。
+  if [ -n "$image_id" ] && ! mihomo_enabled && desktop_ready "$port" "$image_id"; then
+    echo "实例 $INSTANCE 已在运行，正在打开桌面...（改过 $ENV_FILE 的话，先运行 stop.command 再启动才会生效）"
     open_desktop "$port"
     return 0
   fi
@@ -403,7 +447,9 @@ start_instance() {
   apply_dmi_override "$img" || fail "无法检查 DMI，已取消启动"
   docker volume create "$(get_env DATA_VOLUME)" >/dev/null || fail "无法创建数据卷"
   legacy_down || fail "清理旧版容器失败"
+  if mihomo_enabled; then ensure_mihomo_secret; start_mihomo; fi
   dc up -d || fail "启动失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
+  reattach_desktop
   echo "等待桌面和登录验证就绪，首次安装可能需要几分钟..."
   wait_desktop "$port" 300 "$image_id" || {
     [ "$?" = 2 ] && fail "实例 $INSTANCE 端口映射不符合配置，未打开桌面"

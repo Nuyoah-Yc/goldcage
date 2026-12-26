@@ -230,10 +230,22 @@ echo sensitive-test-string >&2
 sed -e "s|/config|$T/config|g;s|/etc/|$T/etc/|g;s|/tmp/claude-install|$T/claude-install|g" \
     -e "s|/usr/local/bin/|$T/bin/|g" \
     "$bin/box-update" > "$T/update"
+mkdir -p "$T/etc/opt/chrome/policies/managed" "$T/etc/chromium/policies/managed"
+cp desktop/root/etc/opt/chrome/policies/managed/managed_policies.json "$T/etc/opt/chrome/policies/managed/"
+cp desktop/root/etc/chromium/policies/managed/managed_policies.json "$T/etc/chromium/policies/managed/"
 expect_error env MODE=partial bash "$T/update" --ensure-cli
 test ! -e "$T/executed"
 expect_error env MODE=missing bash "$T/update" --ensure-cli
 MODE=ok bash "$T/update" --ensure-cli
+# 已经装好时不重复下载；文件损坏时自动重新安装
+rm "$T/executed"
+MODE=ok bash "$T/update" --ensure-cli
+test ! -e "$T/executed"
+printf 'broken' > "$T/config/.local/bin/claude"
+chmod +x "$T/config/.local/bin/claude"
+MODE=ok bash "$T/update" --ensure-cli
+test -e "$T/executed"
+"$T/config/.local/bin/claude" --version | grep -q '^1.2.3'
 test ! -e "$T/apt"
 test ! -e "$T/npm"
 test ! -e "$T/agy-check"
@@ -261,4 +273,8 @@ grep -q 'Gemini CLI .*0.74.1' "$T/output"
 grep -q 'Antigravity CLI' "$T/output"
 MODE=ok bash "$T/update" --quiet > "$T/output" 2>&1
 test ! -s "$T/output"
+# 更新不改写浏览器托管策略，软件 WebGL 等设置保持有效
+for policy in opt/chrome chromium; do
+  cmp "desktop/root/etc/$policy/policies/managed/managed_policies.json" "$T/etc/$policy/policies/managed/managed_policies.json"
+done
 echo "Desktop script checks passed."

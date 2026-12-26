@@ -9,6 +9,13 @@
 
 name: goldcage
 
+# Docker 默认不限制容器日志大小，长期运行会占满磁盘。每个容器最多保留 30 MB。
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   # 可选的订阅网关。仅在该实例的 .env 设置 COMPOSE_PROFILES=mihomo 时启用。
   # 7890 仅供 Compose 内部的 sing-box 使用，两个管理入口仅发布到宿主机回环。
@@ -16,6 +23,7 @@ services:
     profiles: [mihomo]
     build: ./mihomo
     image: goldcage-mihomo:1
+    logging: *logging
     environment:
       HOST_PROXY_PORT: ${HOST_PROXY_PORT:-7897}
       PANEL_PORT: ${MIHOMO_PANEL_PORT:-9091}
@@ -45,6 +53,7 @@ services:
   # desktop 容器本身仍无 NET_ADMIN / SYS_ADMIN / SYS_TIME 权限。
   net:
     image: ghcr.io/sagernet/sing-box@sha256:bdb4ba8d3e1c1bd045600a68e9c87b2fb1e542b97685f7dfe477dabf3934cd01
+    logging: *logging
     # 每套各不相同、看起来像真实电脑的主机名；由启动脚本首次运行时随机生成写进 env 文件
     hostname: ${BOX_HOSTNAME:?请在 env 文件里设置 BOX_HOSTNAME（mac/start.command 会自动生成）}
     extra_hosts:
@@ -78,10 +87,13 @@ services:
         NO_PROXY: localhost,127.0.0.1,::1
         no_proxy: localhost,127.0.0.1,::1
     image: ${DESKTOP_IMAGE:-goldcage-desktop:3}
+    logging: *logging
     network_mode: "service:net"
     depends_on:
       net:
         condition: service_healthy
+        # 桌面共用网关的网络。用 docker compose restart net 重启网关时，桌面必须一起重启，否则会断网
+        restart: true
     security_opt:
       - seccomp=./security/chromium-seccomp.json
     # Web 服务可能在桌面会话之前响应。启动脚本还会核对 HTTP 登录与端口归属。

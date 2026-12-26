@@ -57,6 +57,13 @@ function Set-EnvValue([string]$Key, [string]$Value) {
     [IO.File]::WriteAllText($EnvFile, (($lines -join "`n") + "`n"), $utf8NoBom)
 }
 
+# .env 含桌面密码和订阅管理密钥。C 盘根目录下新建的文件夹默认允许本机其他账号读写，这里收紧为当前用户、系统和管理员。
+function Protect-EnvFile {
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    icacls $EnvFile /inheritance:r /grant:r "*${me}:(F)" '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' *> $null
+    if ($LASTEXITCODE -ne 0) { Write-Host "  ⚠ 无法限制 $EnvFile 的访问权限，本机其他账号可能读到其中的密码。" -ForegroundColor Yellow }
+}
+
 # ---------- 目录询问 ----------
 function Clean-Path([string]$p) {
     $p = $p.Trim().Trim('"').Trim("'").Trim()
@@ -298,14 +305,13 @@ function Get-DesktopSettings {
     Write-Host "桌面用户名为 $user，密码保存在 $EnvFile 的 DESKTOP_PASSWORD 中，请勿分享该文件。"
     $image = Get-EnvValue 'DESKTOP_IMAGE'
     if (-not $image) { $image = 'goldcage-desktop:3' }
-    # Compose 优先使用进程环境变量。让本次启动和本地检查都使用同一份 .env。
-    $env:DESKTOP_USER = $null
-    $env:DESKTOP_PASSWORD = $null
-    $env:DESKTOP_PORT = $null
-    $env:DESKTOP_BIND = $null
-    $env:DESKTOP_HTTPS_PORT = $null
-    $env:DESKTOP_ALLOWED_ORIGINS = $null
-    $env:DESKTOP_IMAGE = $null
+    # Compose 优先使用进程环境变量。让本次启动和本地检查都使用同一份 .env，
+    # 也避免给其他软件设置的同名变量（如 CODE_DIR）把不相干的文件夹挂进桌面。
+    foreach ($name in 'DESKTOP_USER', 'DESKTOP_PASSWORD', 'DESKTOP_PORT', 'DESKTOP_BIND', 'DESKTOP_HTTPS_PORT', 'DESKTOP_ALLOWED_ORIGINS', 'DESKTOP_IMAGE',
+        'DATA_DIR', 'DATA_VOLUME', 'CODE_DIR', 'SKILLS_DIR', 'DESKTOP_DIR', 'DOWNLOADS_DIR',
+        'BOX_HOSTNAME', 'BOX_TZ', 'BOX_SCALE', 'UI_TITLE', 'MEM_LIMIT', 'SELKIES_USE_CSS_SCALING', 'SELKIES_MICROPHONE_ON_START', 'SELKIES_WEBCAM_ON_START') {
+        [Environment]::SetEnvironmentVariable($name, $null)
+    }
     return @{
         User = $user; Password = $password; Image = $image; Mihomo = Test-MihomoEnabled
         Bind = $bind; Port = $port; HttpsPort = $httpsPort; Url = "http://127.0.0.1:$port"
@@ -442,6 +448,21 @@ function Wait-Desktop($Settings, [int]$TimeoutSeconds = 300) {
     Fail "桌面启动或认证超时。请用 docker compose ps 和 docker compose logs --tail 80 $names 查看状态。"
 }
 
+# 桌面共用网关的网络。网关单独重启过（如异常退出后被 Docker 拉起），桌面仍连着失效的旧网络，compose up 不会处理。
+function Test-NetworkDetached($Services) {
+    $net = $Services.net; $desktop = $Services.desktop
+    if ($null -eq $net -or $null -eq $desktop -or $net.State.Status -ne 'running' -or $desktop.State.Status -ne 'running') { return $false }
+    # PowerShell 5.1 解析为字符串，7 解析为日期，统一成日期再比较
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $started = foreach ($item in $net, $desktop) {
+        $value = $item.State.StartedAt
+        if ($value -is [datetime]) { $value.ToUniversalTime() }
+        elseif ("$value".Length -ge 19) { [datetime]::ParseExact("$value".Substring(0, 19), 'yyyy-MM-ddTHH:mm:ss', $culture) }
+        else { return $false }
+    }
+    return ($started[0] - $started[1]).TotalSeconds -ge 1
+}
+
 function Get-ComposeFiles([string]$Image) {
     # 无网络的短命容器不依赖 net 服务，首次启动也能检测。test 返回 1 代表目录不存在。
     docker run --rm --network none --entrypoint test $Image -d /sys/devices/virtual/dmi/id
@@ -493,6 +514,11 @@ function Start-Box($Settings, [bool]$Rebuild, $Legacy) {
 
     docker compose @files up -d
     if ($LASTEXITCODE -ne 0) { Fail "启动失败，请检查端口 $($Settings.Port) 是否被占用，以及上面的 Docker 报错。" }
+    if (Test-NetworkDetached (Get-GoldCageServices)) {
+        Write-Host '网关单独重启过，正在重启桌面以恢复网络...' -ForegroundColor Yellow
+        docker compose @files restart desktop
+        if ($LASTEXITCODE -ne 0) { Fail '桌面重启失败，请查看上面的 Docker 报错。' }
+    }
 
     Wait-Desktop $Settings
     $url = $Settings.Url
@@ -522,6 +548,14 @@ function Invoke-ExistingBox([string]$Operation) {
     if ($native -and $Operation -eq 'check') { Invoke-WindowsMihomo status }
     if (-not (Get-EnvValue 'DESKTOP_PASSWORD')) { $env:DESKTOP_PASSWORD = New-DesktopPassword }
     if (-not (Get-EnvValue 'BOX_HOSTNAME')) { $env:BOX_HOSTNAME = 'desktop' }
+    if ($native -and $Operation -eq 'stop') {
+        # Docker 没有运行时也要能停掉宿主机上的 Mihomo
+        docker info *> $null
+        if ($LASTEXITCODE -ne 0) {
+            Invoke-WindowsMihomo stop
+            Fail '已停止 Mihomo。Docker 没有运行，无法确认桌面容器的状态。'
+        }
+    }
     $services = Get-GoldCageServices
     if ($Operation -eq 'stop') {
         docker compose stop
@@ -640,6 +674,7 @@ if ($Action -eq 'config') {
     if ($yn -match '^[nN]') { exit 0 }
 }
 $settings = Get-DesktopSettings
+Protect-EnvFile
 Ensure-Docker
 Ensure-Identity
 $services = Get-GoldCageServices
@@ -647,7 +682,7 @@ if (Test-WindowsMihomoEnabled) { Invoke-WindowsMihomo start }
 if ($Action -eq 'start') {
     $state = Get-DesktopStatus $services $settings
     if ($state -eq 'ready') {
-        Write-Host "GoldCage 已在运行，正在打开桌面..."
+        Write-Host "GoldCage 已在运行，正在打开桌面...（改过 .env 的话，先运行 stop.bat 再启动才会生效）"
         Open-Desktop $settings.Url
         Update-DesktopShortcut $settings.Url
         exit 0

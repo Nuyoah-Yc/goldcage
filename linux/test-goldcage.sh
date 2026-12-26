@@ -27,6 +27,8 @@ case "$*" in
   "inspect -f "*".State.Health.Status"*" net-id") echo net-id ;;
   "inspect -f {{.HostConfig.NetworkMode}} desktop-id") echo container:net-id ;;
   "inspect -f {{.Image}} desktop-id") echo image-id ;;
+  "inspect -f {{.State.StartedAt}} net-id") echo "${NET_AT:-2026-01-01T00:00:00.5Z}" ;;
+  "inspect -f {{.State.StartedAt}} desktop-id") echo 2026-01-01T00:00:09.123456789Z ;;
   "port net-id 3000/tcp") echo "${MAPPING:-127.0.0.1:3000}" ;;
   "port net-id 3001/tcp") exit 1 ;;
   "exec -i desktop-id curl -q --config - "*)
@@ -37,7 +39,7 @@ case "$*" in
   "compose -p goldcage --env-file .env -f compose.yaml -f linux/compose.linux.yaml "*)
     test -z "${PROXY_URL:-}${MIHOMO_SECRET:-}${COMPOSE_PROFILES:-}"
     case "$*" in
-      *" config --quiet"|*" ps --all"|*" stop"|*" up -d"|*" up -d --wait --wait-timeout 120 mihomo") ;;
+      *" config --quiet"|*" ps --all"|*" stop"|*" restart desktop"|*" logs --tail 80 net desktop"|*" up -d"|*" up -d --wait --wait-timeout 120 mihomo") ;;
       *" build") test "${BUILD_FAIL:-0}" = 0 && touch built ;;
       *" ps --status running -q desktop") echo desktop-id ;;
       *" ps --status running -q net") echo net-id ;;
@@ -94,7 +96,12 @@ grep -Fq -- '-f linux/compose.linux.yaml -f compose.override.yaml -f compose.dmi
 test "$(grep -c ' build$' calls)" = 1
 gc start
 test "$(grep -c ' build$' calls)" = 1
+# 网关单独重启过时，要连带重启桌面，否则桌面一直断网
+if grep -q ' restart desktop$' calls; then exit 1; fi
+NET_AT=2026-01-01T00:05:00Z gc start
+test "$(grep -c ' restart desktop$' calls)" = 1
 gc status
+gc logs
 gc update
 APP_STATUS=1 reject check
 gc stop

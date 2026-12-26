@@ -79,7 +79,11 @@ elif [ "$launchers" = 0 ]; then
 else
   ok "启动器未显式关闭沙箱。可在浏览器 chrome://sandbox 检查运行状态。"
 fi
-[ -x /config/.local/bin/claude ] && ok "Claude Code CLI 已安装" || problem "未找到可执行的 Claude Code CLI，请运行 box-update。"
+if runuser -u abc -- env HOME=/config timeout 20 /config/.local/bin/claude --version >/dev/null 2>&1; then
+  ok "Claude Code CLI 已安装"
+else
+  problem "Claude Code CLI 未安装或无法运行，请运行 box-update。"
+fi
 if [ -x /usr/bin/chatgpt ] && [ -x /config/Desktop/chatgpt.desktop ]; then
   ok "ChatGPT（含 Codex）及桌面入口已安装"
 else

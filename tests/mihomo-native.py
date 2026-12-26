@@ -1,7 +1,9 @@
 """Run on Windows with python -B tests/mihomo-native.py. Never starts Mihomo or changes the network."""
 import json
 from pathlib import Path
+import socket
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -53,6 +55,18 @@ class AdapterTests(unittest.TestCase):
             now.return_value += 15
             self.assertFalse(adapter.changed())  # Same adapter, new DHCP address.
             self.assertEqual(adapter.ip, LOOPBACK)
+
+    def test_startup_problems_are_explained(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / ".env").write_text("MIHOMO_PANEL_PORT=\nMIHOMO_SECRET=" + "x" * 24, encoding="utf-8")
+            with patch.object(native, "ROOT", Path(folder)):
+                native.settings()  # 留空等于默认端口，不会报错。
+        self.assertEqual(m.PANEL_PORT, 9091)
+        with socket.socket() as taken:
+            taken.bind((LOOPBACK, 0))
+            port = taken.getsockname()[1]
+            with patch.object(m, "PANEL_PORT", port), self.assertRaisesRegex(SystemExit, f"端口 {port} 已被其他程序占用"):
+                native.preflight()
 
     def test_config(self):
         sub = {"url": "https://fixture.invalid/clash", "cache": "nodes-test.yaml"}

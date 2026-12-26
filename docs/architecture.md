@@ -57,8 +57,8 @@ Mihomo 通过 HTTPS 获取订阅，下载路径独立于待加载的节点组。
 - **DNS**：`/etc/resolv.conf` 以只读方式挂载为 `1.1.1.1 / 8.8.8.8`。sing-box 劫持所有 DNS 查询，改用 1.1.1.1 的 DoH，并经代理发出；只查 IPv4。只有 `host.docker.internal` 用本地解析。
 - **DNS 乐观缓存**（`dns.optimistic`，需要 sing-box 1.14 及以上）：缓存过期的记录先照常返回，同时在后台刷新，最多沿用 1 小时。宿主机代理短暂不可用时，常用域名照样能解析；代理一恢复，连接就能立刻建立，程序不会因为 DNS 失败（`EAI_AGAIN`）而放弃。
 - **TUN 地址不能和 Docker 网络重叠**。模板使用 `10.213.0.1/30`，在 Docker 默认的自动分配范围之外。旧模板用的是 `172.19.0.1/30`，同时运行多个 Compose 项目时，Docker 可能把 `172.19.0.0/16` 分给本项目，表现为网页打不开、容器无法上网。遇到时把 `proxy/sing-box.json` 里的 `address` 改成新值，再执行 `docker compose up -d --force-recreate` 重建两个容器。
-- **改了 `proxy/sing-box.json` 后**：执行 `docker kill -s HUP goldcage-net-1` 就能热加载。不要重启 `net` 容器，桌面容器共用它的网络，重启会把桌面一起断网。
-- **断流边界**。代理出站没有 `direct` 兜底。Compose 等待网关中出现 `/sys/class/net/tun0` 才启动桌面。这项检查不验证实际出口、DNS、上游连通性或网关崩溃后的路由状态。网关运行中故障或 Docker 自动重启后，需重新检查网络。
+- **改了 `proxy/sing-box.json` 后**：执行 `docker kill -s HUP goldcage-net-1` 就能热加载。不要单独重启 `net` 容器，桌面容器共用它的网络，重启后桌面会断网。`docker compose restart net` 会连带重启桌面，`docker restart` 不会。
+- **断流边界**。代理出站没有 `direct` 兜底。Compose 等待网关中出现 `/sys/class/net/tun0` 才启动桌面。这项检查不验证实际出口、DNS、上游连通性或网关崩溃后的路由状态。网关异常退出并被 Docker 拉起后，桌面仍连着失效的旧网络，需要重启桌面：网页管理后台会在约一分钟内自动处理，启动脚本在下次运行 `start` 时处理。
 - **改不了路由**：desktop 容器没有 `NET_ADMIN`，用 sudo 也改不了路由、关不掉 TUN。程序里也没有 `HTTP_PROXY` 之类的明文代理变量。
 - **WebRTC**：Chrome、Claude、ChatGPT 和 Antigravity App 的启动参数里带 `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`。
 - **直连例外**：`127.0.0.0/8`、`172.16.0.0/12`（Docker 内部网络）、`192.168.65.0/24`（Docker Desktop 的宿主机地址段）不进 TUN。访问宿主机代理和 SSH 要靠这条路，代价是宿主机上对这些地址监听的服务，容器都能访问。
@@ -188,7 +188,7 @@ GoldCage 限制桌面应用及其打开的网页通过常见途径读取宿主�
 4. **中文输入丢字只在测试台里验证过。** keysync 在测试台（Google Chrome）里已经做到 0 丢字，Claude 桌面版（Electron）上的效果要靠日常使用确认，见第 7 节。
 5. **宿主机切换网络时，容器会断网一两分钟。** 插拔网线、换 Wi‑Fi 时，一些代理软件（例如 Karing）会重启自己的代理核心；重启期间，它给容器用的 SOCKS 端口不可用。容器只能走代理（断流保护），所以这段时间完全断网，正在进行的 Claude 请求会失败，需要重发。DNS 乐观缓存能缩短恢复时间，但无法消除这段断网。如果代理软件有"网络变化时重启核心"之类的选项，关掉它最有效。
 6. **镜像更新**。Webtop 和 sing-box 固定多架构摘要。维护者需定期核对上游版本、更新摘要并重新测试。ChatGPT 的安装包固定版本和分架构 SHA256 摘要，更新时应同步修改这两项。其他 apt 包和命令行工具的版本仍可能变化。
-7. **应用升级。** 启动脚本不会自动升级镜像。双击 `Update Apps` 或运行 `update` 脚本可更新应用。ChatGPT、Claude 桌面版、Antigravity App、Codex CLI、Antigravity CLI、Gemini CLI 和浏览器的升级写入容器层，重建后会回到镜像内的版本。Claude Code 另装在数据卷内。
+7. **应用升级。** 启动脚本不会自动升级镜像。双击 `Update Apps` 或运行 `update` 脚本可更新应用。ChatGPT、Claude 桌面版、Antigravity App、Codex CLI、Antigravity CLI、Gemini CLI 和浏览器的升级写入容器层，重建后会回到镜像内的版本。重建镜像时，没有变化的安装步骤直接使用构建缓存，不会取得应用的新版本，所以重建后请再运行一次更新。Claude Code 另装在数据卷内。
 8. **Linux 和 Windows 脚本只管理默认实例**，多开请用命令行。macOS（Apple 芯片）是主要测试平台，Windows 脚本在 Windows 11 上实测过。
 9. **有些特征去不掉。** 容器毕竟是 Docker 里的远程桌面：Docker Desktop 的 `linuxkit` 内核、linuxserver 底座的用户名 `abc` 和 `HOME=/config`、Xvfb 和 Selkies 进程、软件渲染的 WebGL、装着中文字体，这些都看得出来。它们说明的是"这是 Docker 里的远程桌面"，而不能单独指向 GoldCage。另外，项目开源后，镜像里的脚本名（`box-*`、`hostrun`）谁都知道，主动翻文件系统的程序总能认出来。去特征化的目标是：遥测常收集的标识（主机名、machine-id、硬件身份、环境变量、卷名）每台随机、不带项目名，而不是让容器和真机无法区分。
 10. **旧安装的数据卷名还是 `claudebox-home`**，会出现在挂载信息里。想改名需要迁移数据：停止这套 → 新建一个通用名字的卷并把数据复制过去 → 在 env 文件里设置 `DATA_VOLUME` → 启动。`box-check` 会对此报警。
