@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.client.TestRestTemplate
+import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
@@ -40,6 +41,9 @@ class AlertApiTest {
 
     @Autowired
     private lateinit var watcher: AlertWatcher
+
+    @Autowired
+    private lateinit var redis: StringRedisTemplate
 
     @Autowired
     private lateinit var objectMapper: ObjectMapper
@@ -77,6 +81,8 @@ class AlertApiTest {
 
     private fun clean() {
         engine.reset()
+        // 三秒内提交相同内容会被拦下；机器快时，前一个测试新建过的同名桌面会让后一个测试失败
+        redis.delete(redis.keys("repeat-submit:*"))
         disk.freeGb = 500.0
         jdbcTemplate.update("DELETE FROM desktop_instance")
         jdbcTemplate.update("DELETE FROM alert_record")
