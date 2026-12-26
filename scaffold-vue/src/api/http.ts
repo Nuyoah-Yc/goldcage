@@ -19,6 +19,8 @@ export interface HttpClient {
   /** 以表单方式上传单个文件，字段名为 file */
   upload<T>(path: string, file: File): Promise<T>
   download(path: string, query?: QueryParams): Promise<Blob>
+  /** 打开持续返回内容的响应（如 SSE），由调用方逐段读取 body；用 signal 断开 */
+  open(path: string, signal: AbortSignal): Promise<Response>
 }
 
 export type QueryParams = Record<string, string | number | boolean | null | undefined>
@@ -49,6 +51,11 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const tokenProvider = options.tokenProvider ?? authSession.token
   const fetcher = options.fetcher ?? fetch
 
+  /** 请求期间已换了登录身份时忽略。本地判定过期后令牌为空，同样要回到登录页。 */
+  function onUnauthorized(token: string | null) {
+    if (token === tokenProvider()) unauthorizedHandler?.()
+  }
+
   async function request<T>(method: string, path: string, body?: unknown, query?: QueryParams): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' }
     const token = tokenProvider()
@@ -65,24 +72,29 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     const response = await fetcher(buildUrl(baseUrl, path, query), init)
     const payload = await parseJson<ApiResponse<T>>(response)
     if (!response.ok || payload.code !== 200) {
-      if ((payload.code === 401 || response.status === 401) && token && token === tokenProvider()) unauthorizedHandler?.()
+      if (payload.code === 401 || response.status === 401) onUnauthorized(token)
       throw new ApiError(payload.message || '请求失败', payload.code || response.status, response.status, payload.traceId)
     }
     return payload.data
   }
 
-  async function download(path: string, query?: QueryParams): Promise<Blob> {
-    const headers: Record<string, string> = { Accept: '*/*' }
+  /** 返回未读取的响应；失败时按统一结构解析错误 */
+  async function raw(path: string, query: QueryParams | undefined, accept: string, fallback: string, signal?: AbortSignal): Promise<Response> {
+    const headers: Record<string, string> = { Accept: accept }
     const token = tokenProvider()
     if (token) headers.Authorization = `Bearer ${token}`
 
-    const response = await fetcher(buildUrl(baseUrl, path, query), { method: 'GET', headers })
+    const response = await fetcher(buildUrl(baseUrl, path, query), signal ? { method: 'GET', headers, signal } : { method: 'GET', headers })
     if (!response.ok) {
       const payload = await parseJson<ApiResponse<unknown>>(response)
-      if ((payload.code === 401 || response.status === 401) && token && token === tokenProvider()) unauthorizedHandler?.()
-      throw new ApiError(payload.message || '下载失败', payload.code || response.status, response.status, payload.traceId)
+      if (payload.code === 401 || response.status === 401) onUnauthorized(token)
+      throw new ApiError(payload.message || fallback, payload.code || response.status, response.status, payload.traceId)
     }
-    return response.blob()
+    return response
+  }
+
+  async function download(path: string, query?: QueryParams): Promise<Blob> {
+    return (await raw(path, query, '*/*', '下载失败')).blob()
   }
 
   return {
@@ -96,6 +108,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       return request('POST', path, form)
     },
     download,
+    open: (path, signal) => raw(path, undefined, 'text/event-stream', '连接失败', signal),
   }
 }
 
@@ -128,7 +141,12 @@ async function parseJson<T>(response: Response): Promise<T> {
   if (!text) {
     return { code: response.status, message: response.statusText, data: null } as T
   }
-  return JSON.parse(text) as T
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    // 后端重启时，由 nginx 返回的 502 是一段 HTML
+    throw new ApiError('服务暂时不可用，请稍后重试', response.status, response.status)
+  }
 }
 
 import { authSession } from './session.ts'

@@ -19,6 +19,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.multipart.MaxUploadSizeExceededException
 import org.springframework.web.multipart.MultipartException
 import org.springframework.web.multipart.support.MissingServletRequestPartException
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException
 import org.springframework.web.servlet.resource.NoResourceFoundException
 
 @RestControllerAdvice
@@ -88,6 +89,10 @@ class GlobalExceptionHandler(
     @ExceptionHandler(NoResourceFoundException::class)
     fun handleNoResource(ex: NoResourceFoundException): ResponseEntity<R<Unit>> =
         error(HttpStatus.NOT_FOUND, 404, "资源不存在")
+
+    /** 推送或下载过程中浏览器已断开，连接不可用，不需要也无法再返回内容。 */
+    @ExceptionHandler(AsyncRequestNotUsableException::class)
+    fun handleDisconnected() = Unit
 
     @ExceptionHandler(Exception::class)
     fun handleUncaught(ex: Exception): ResponseEntity<R<Unit>> {

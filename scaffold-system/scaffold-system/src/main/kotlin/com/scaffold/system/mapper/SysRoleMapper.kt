@@ -87,6 +87,9 @@ interface SysRoleMapper {
     @Select("SELECT dept_id FROM sys_role_dept WHERE role_id = #{roleId} ORDER BY dept_id")
     fun selectRoleDeptIds(@Param("roleId") roleId: Long): List<Long>
 
+    @Select("SELECT data_scope FROM sys_role WHERE id = #{roleId} AND deleted = 0")
+    fun selectRoleDataScope(@Param("roleId") roleId: Long): String?
+
     @Select("SELECT menu_id FROM sys_role_menu WHERE role_id = #{roleId} ORDER BY menu_id")
     fun selectRoleMenuIds(@Param("roleId") roleId: Long): List<Long>
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Button, Drawer, Field, RadioGroup, Segmented, Select, StatusTag, Switch, Tag, TextInput, type Column } from '@/components/ui'
+import { Button, Drawer, EmptyState, Field, RadioGroup, Segmented, Select, StatusTag, Switch, Tag, TextInput, type Column } from '@/components/ui'
 import { DeptSelect, DictSelect, FormDialog, ListPage, PermissionButton, PermissionTree } from '@/components/business'
 import PermissionMatrix, { type MatrixRole } from '@/components/business/PermissionMatrix.vue'
 import PermissionTrace from '@/components/business/PermissionTrace.vue'
@@ -14,6 +14,7 @@ import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
 import { revealCascade } from '@/composables/motion'
 import type { Menu } from '@/data'
+import { createLatest } from '@/utils/latest'
 import { fetchAllPages } from '@/utils/pages'
 import { pattern, required, validate } from '@/utils/validate'
 
@@ -196,6 +197,9 @@ const scope = ref('SELF')
 const scopeDeptIds = ref<number[]>([])
 const permSaving = ref(false)
 const permLoading = ref(false)
+/** 当前显示的就是这个角色的权限；加载中或加载失败时不允许保存，否则会写入上一个角色的权限，甚至清空 */
+const permReady = ref(false)
+const latestPermission = createLatest()
 const permBody = ref<HTMLElement | null>(null)
 watch([permRole, permLoading, permTab], async () => {
   if (!permRole.value) return
@@ -215,24 +219,30 @@ const menuCount = computed(() => {
 })
 
 async function openPermission(row: RoleRow) {
+  const isLatest = latestPermission()
   permRole.value = row
+  permReady.value = false
+  menuTree.value = []
+  checked.value = []
   permTab.value = 'menu'
   scope.value = scopeCodeOf(row.dataScope)
   scopeDeptIds.value = [...(row.deptIds ?? [])]
   permLoading.value = true
   try {
     const [tree, assigned] = await Promise.all([systemApi.menus.tree(), systemApi.roles.menus(row.id)])
+    if (!isLatest()) return
     menuTree.value = tree as unknown as Menu[]
     checked.value = (assigned.menuIds ?? []).map(Number)
+    permReady.value = true
   } catch (error) {
-    toastError(error, '权限数据加载失败')
+    if (isLatest()) toastError(error, '权限数据加载失败')
   } finally {
-    permLoading.value = false
+    if (isLatest()) permLoading.value = false
   }
 }
 
 async function savePermission() {
-  if (!permRole.value) return
+  if (!permRole.value || !permReady.value) return
   const custom = scope.value === 'CUSTOM'
   if (custom && !scopeDeptIds.value.length) {
     permTab.value = 'data'
@@ -350,7 +360,8 @@ async function savePermission() {
         <div v-if="permLoading" style="padding: 8px 4px">
           <span v-for="i in 8" :key="i" class="skeleton" :style="{ width: `${40 + (i * 13) % 45}%`, margin: '14px 0' }" />
         </div>
-        <PermissionTree v-else v-model="checked" :menus="menuTree" />
+        <PermissionTree v-else-if="permReady" v-model="checked" :menus="menuTree" />
+        <EmptyState v-else icon="alert" title="权限数据没有加载成功" desc="关闭后重新打开再试。为避免误改，现在不能保存。" />
       </template>
 
       <template v-else>
@@ -363,7 +374,7 @@ async function savePermission() {
 
       <template #footer>
         <Button variant="ghost" @click="permRole = null">取消</Button>
-        <Button variant="primary" :loading="permSaving" @click="savePermission">保存权限</Button>
+        <Button variant="primary" :loading="permSaving" :disabled="!permReady" @click="savePermission">保存权限</Button>
       </template>
     </Drawer>
   </ListPage>

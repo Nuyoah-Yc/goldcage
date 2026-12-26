@@ -1,0 +1,154 @@
+# 网页管理后台：远程桌面管理
+
+在网页里创建和管理远程桌面。每台桌面的全部配置存在数据库表 `desktop_instance` 中，容器由后端通过 Docker 接口直接创建，不使用 `.env`，也不需要宿主机上的配置文件。
+
+## 启动与更新
+
+| 操作 | Windows | Linux（macOS 把 `bash linux/admin.sh` 换成 `mac/admin.command`） |
+| --- | --- | --- |
+| 启动，第一次运行时构建 | 双击 `windows\admin.bat` | `bash linux/admin.sh` |
+| 更新代码后重建 | `windows\admin.bat rebuild` | `bash linux/admin.sh rebuild` |
+| 停止，桌面继续运行 | `windows\admin.bat stop` | `bash linux/admin.sh stop` |
+| 忘记 `admin` 的密码 | `windows\admin.bat reset-password` | `bash linux/admin.sh reset-password` |
+| 查看状态、日志 | `docker compose -f compose.admin.yaml ps`、`logs backend` | `bash linux/admin.sh status`、`logs` |
+
+- 初始密码首次启动时随机生成，启动脚本会显示它。自己改过密码后，保存的初始密码立即删除。
+- 重置密码会重启后端，为 `admin` 生成新的随机密码，解除登录锁定，并让原来的登录全部失效。正在运行的桌面不受影响。
+- 端口 5173 被占用时，先设置环境变量 `ADMIN_PORT` 再启动。
+- 网页默认监听 `0.0.0.0`，同一网络的设备可以用这台电脑的局域网 IP 打开。连接是普通 HTTP，登录密码和内容在网络上没有加密，请只在信任的网络里使用；需要跨网络访问时，在前面加一层 HTTPS 反向代理。只想本机访问时，设置 `ADMIN_BIND=127.0.0.1` 再启动。
+- 脚手架自带两个演示账号 `chensy` 和 `wumin`，密码是公开的 `admin123`，默认没有任何菜单权限。对局域网开放后，建议在「用户管理」中停用或改密码，并且不要给它们授权。
+- 新建用户的初始密码在首次启动时换成随机值，可在「参数配置」中查看和修改。
+- 从其他设备打开桌面时，这台桌面的访问范围要设为「局域网」，并建议设置 HTTPS 端口。证书是自签名的，浏览器首次会提示不安全，确认后继续即可。
+- 构建时连不上外网，多半是本机代理软件的虚拟地址段与 Docker 网络冲突。Docker Desktop 用户可以先设置 `BUILD_PROXY=http://http.docker.internal:3128`，`admin.bat` 已默认这样做。国内网络还可以设置 `MAVEN_MIRROR_URL` 和 `NPM_REGISTRY`，写法见 `compose.admin.yaml`。
+- 桌面备份默认存在项目目录的 `backups` 文件夹。换位置时，设置环境变量 `ADMIN_BACKUP_DIR`（绝对路径）再启动。
+- 数据在 `goldcage-admin_postgres-data` 和 `goldcage-admin_backend-data` 两个数据卷里。桌面的登录密码、代理密码和钥匙环口令以明文存在数据库中，请像保护 `.env` 一样保护数据库和它的备份。
+
+## 状态说明
+
+状态每次都从 Docker 读取，用命令行或其他工具启停容器，页面也会同步变化。
+
+| 状态 | 含义 |
+| --- | --- |
+| 未创建 | 数据库里有配置，还没有容器。点「启动」时创建 |
+| 启动中 | 正在创建或等待就绪，卡片上显示当前步骤。首次启动要在线安装 Claude Code，通常需要一到几分钟，可以随时取消 |
+| 运行中 | 网关和桌面都通过健康检查，网页已确认要求登录 |
+| 异常 | 有一个容器退出、没有响应，或网关单独重启过导致桌面断网。卡片上说明原因，重启桌面即可恢复 |
+| 已停止 | 容器还在，再次启动会直接复用 |
+| 备份中 | 桌面已关闭，正在保存数据，完成后恢复原来的运行状态。点「停止」可以放弃这次备份，桌面保持关闭 |
+| 恢复中 | 正在用备份覆盖数据，不能中途取消 |
+
+- **配置已修改，重启后生效**：保存配置不会打断正在运行的桌面。编辑时选了「保存后立即重启」的，也只在改动确实需要重启时才重启，只改名称和备注不会。重启时按新配置重建容器，数据卷和目录不变。安装在容器系统目录里的软件会随重建丢失，这与原来修改 `.env` 后重新创建容器相同。
+- **镜像已更新，重启后使用新版本**：重新构建过同名镜像时出现。
+- Docker 重启后，如果网关起来了而桌面没有，后端启动约 20 秒后会自动恢复。主动停止的桌面不会被拉起。
+- 网关运行中异常退出时，Docker 会自动拉起它，但桌面仍连着失效的旧网络，网页和外网都不通。后端每 30 秒检查一次，连续两次发现后自动重启桌面。
+
+## 备份与恢复
+
+在桌面详情的「备份」里操作。
+
+- **备份内容**：存在数据卷里的用户数据、代码、下载、共享桌面和技能目录，以及钥匙环口令。宿主机目录由你自己管理，不在其中，恢复时也不会清空它们。安装在容器系统目录里的软件不在其中。
+- **备份时桌面会关闭**，避免浏览器等程序的数据只写了一半。原来在运行的，完成后自动启动，备份失败也一样。重新启动时，尚未生效的配置和镜像会一并生效。
+- **恢复会清空现有数据**，换成备份里的内容。开始前会完整检查一遍备份，文件损坏时不会动现有数据。
+- 桌面删除后，备份仍然保留。新建一台桌面，在它的「备份」里打开「显示其他桌面的备份」，就能恢复过去，也可以用来换电脑。
+- 与其他桌面共用的数据卷不能被恢复覆盖，需要先改用单独的数据卷。
+
+每份备份是 `backups` 下的一个文件夹，`backup.json` 是说明，每个数据卷对应一个 `.tar.gz`。清单直接读取这些文件夹，不依赖数据库：重装 Docker 或换电脑后，把文件夹放回备份目录，页面里就会重新出现。
+
+> 备份里有登录状态和钥匙环口令，拿到它的人可以直接使用里面的账号。不要上传到网盘或代码仓库，`backups` 已加入 `.gitignore`。
+
+不经过网页手动恢复时，先停止桌面，再把压缩包解到对应的数据卷（`config.tar.gz` 对应用户数据，数据卷名见详情的「配置」）：
+
+```bash
+docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro" alpine sh -c 'find /config -mindepth 1 -delete; tar xzf /bak/config.tar.gz -C /'
+```
+
+## 删除范围
+
+| 选项 | 容器 | 数据卷 | 宿主机目录 |
+| --- | --- | --- | --- |
+| 只移出管理（仅限接入后还没重建过的桌面） | 保留 | 保留 | 保留 |
+| 删除容器，保留数据 | 删除 | 保留 | 保留 |
+| 删除容器和数据卷 | 删除 | 删除，只能从备份找回 | 保留 |
+
+已有的备份和与其他桌面共用的数据卷始终保留。保留的数据卷可以在新增桌面时填到「显示与存储」的对应目录里继续使用。
+
+## 接入用启动脚本创建的桌面
+
+「接入已有桌面」会从正在使用的容器读取端口、登录密码、代理、资源上限、数据卷和钥匙环口令，写入数据库。过程中只读不写，桌面不会重启。
+
+- 接入后可以直接启停。修改配置并重启时，后端会移除原来的 Compose 容器，按数据库的配置重建，数据卷沿用原来的。
+- 接入后不要再运行 `start` 脚本或 `docker compose up`，否则会再创建一套容器并争用端口。
+- 使用内置 Mihomo 容器（`COMPOSE_PROFILES=mihomo`）的桌面，上游代理地址是只在原项目内可用的 `mihomo`。重建前请先改成宿主机或局域网上的代理。`MIHOMO_WINDOWS=1` 的独立模式不受影响，但仍需用原来的脚本启动 Mihomo。
+
+## 网络与隔离
+
+每台桌面由两个容器组成，使用各自独立的 Docker 网络：
+
+- **网关**：sing-box 用 TUN 接管全部流量并转发到上游代理，只有它拥有 `NET_ADMIN`。
+- **桌面**：共用网关的网络，没有任何额外能力，不挂载 `docker.sock`。
+
+「访问宿主机」关闭时，网关加载一组 nftables 规则：除了 sing-box 自己的连接和网页访问的回包，其他流量不能绕过 TUN。同时 sing-box 拒绝访问局域网地址。桌面没有 `NET_ADMIN`，改不了这些规则。
+
+选择「直连」时不经过代理，网站会看到本机的公网 IP。
+
+代理地址填域名时，由网关直接向 `1.1.1.1` 查询，不经过代理。开着 TUN 模式且使用虚拟地址（fake-ip）的代理软件可能让这个域名解析到容器连不上的地址，这时请改填 IP 或 `host.docker.internal`。
+
+## 权限
+
+超级管理员拥有全部权限。其他角色在「角色管理」中授权，并受数据权限限制：只能看到和操作数据范围内的人创建的桌面，实时推送也按此过滤。
+
+| 权限码 | 说明 |
+| --- | --- |
+| `desktop:instance:list` | 查看桌面列表、配置和实时状态 |
+| `desktop:instance:add` / `edit` / `remove` | 新增、编辑、删除 |
+| `desktop:instance:operate` | 启动、停止、重启、网络检测 |
+| `desktop:instance:connect` | 打开桌面、查看登录密码，每次都记入操作日志 |
+| `desktop:instance:screen` | 查看画面预览 |
+| `desktop:instance:log` | 查看容器日志 |
+| `desktop:instance:adopt` | 接入已有桌面 |
+| `desktop:instance:backup` | 备份、恢复和删除备份 |
+
+除超级管理员外，任何人都不能授予自己没有的权限：编辑角色、给用户分配角色、调整部门和重置密码都按此检查。权限标识只能由超级管理员修改。
+
+新增和编辑可以把宿主机目录共享给桌面，请只授予信任的人。系统目录、`docker.sock` 和 `.ssh` 等位置会被拒绝。镜像只能选择本项目构建的桌面镜像。
+
+## 接口
+
+前缀 `/api/desktop`，返回格式与其他接口一致。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /instances` | 分页列表，`keyword`、`status` 筛选；每行的 `runtime` 为实时状态，不含密码 |
+| `GET /instances/export` | 导出 Excel |
+| `GET /instances/options` | 可选镜像和新增时的默认值 |
+| `POST /instances` | 新增，`start` 为 true 时立即启动 |
+| `PUT /instances/{id}` | 修改，未传的字段保持原值。返回 `restartRequired`，说明是否要重启才生效 |
+| `DELETE /instances/{id}?scope=` | 删除，`scope` 为 `RECORD`、`CONTAINER`（默认）或 `DATA` |
+| `POST /instances/{id}/start`、`stop`、`restart` | 提交操作后立即返回，进度看实时状态 |
+| `POST /instances/{id}/connection` | 登录信息 |
+| `POST /instances/{id}/network-check` | 从桌面内访问公网，返回是否可用和耗时 |
+| `GET /instances/{id}/logs?target=&tail=` | 日志，`target` 为 `desktop` 或 `gateway` |
+| `GET /instances/{id}/screen` | 当前画面缩略图（JPEG） |
+| `POST /instances/{id}/backup` | 备份，`remark` 可选；提交后立即返回 |
+| `POST /instances/{id}/restore` | 用 `backup` 指定的备份覆盖现有数据 |
+| `GET /backups`、`DELETE /backups/{key}` | 备份清单，删除备份 |
+| `GET /runtime`、`GET /runtime/stream` | 当前状态，以及持续推送（SSE） |
+| `GET /adoption`、`POST /adoption` | 可接入的桌面，执行接入 |
+
+新增桌面的默认镜像、代理、内存、起始端口和网关镜像在「参数配置」中修改，键名以 `desktop.` 开头。修改网关镜像后，各桌面会提示重启生效。
+
+## 代码位置
+
+| 内容 | 位置 |
+| --- | --- |
+| 建表、菜单、参数 | `scaffold-system/scaffold-modules/src/main/resources/db/migration/V202612251800__desktop_instance.sql` |
+| 后端模块 | `scaffold-system/scaffold-modules/src/main/kotlin/com/scaffold/modules/desktop` |
+| 配置换算成容器参数 | `service/DesktopSpecs.kt`，环境变量与根目录 `compose.yaml` 对应，两边要同步修改 |
+| 启停流程、自动恢复 | `service/DesktopOperator.kt` |
+| 备份与恢复 | `service/DesktopBackups.kt` |
+| 实时状态与推送 | `service/DesktopMonitor.kt` |
+| Docker 接口 | `engine/DockerContainerEngine.kt` |
+| 前端页面 | `scaffold-vue/src/modules/desktop` |
+| 测试 | `scaffold-modules/src/test`、`scaffold-admin/src/test/.../DesktopApiTest.kt`（用内存版引擎，不创建真实容器）、`scaffold-vue/src/modules/desktop/__tests__` |
+
+本机开发时后端连接本机 Docker：Windows 用命名管道，其他系统用 `/var/run/docker.sock`。需要连接别处时设置 `scaffold.desktop.docker-host`。`security/chromium-seccomp.json` 在后端资源目录里有一份副本，单元测试会核对两份是否一致。

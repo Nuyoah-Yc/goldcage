@@ -18,6 +18,7 @@ import { currentUser, navGroups, pathOf } from '@/composables/auth'
 import { toastError } from '@/composables/toast'
 import { EASE, firstTimeInSession, gsap, motionSkipped, trackGlow } from '@/composables/motion'
 import { hasPermission } from '@/directives/permission'
+import { createLatest } from '@/utils/latest'
 
 /* ============================================================
    工作台 · 主次布局：8 列主卡（登录脉搏）+ 4 列侧块，
@@ -96,14 +97,17 @@ const shortcuts = computed(() => navGroups.value
   .flatMap(g => g.items.map(i => ({ ...i, group: g.label })))
   .slice(0, 6))
 
+const latest = createLatest()
 async function load() {
+  const isLatest = latest()
   loading.value = true
   try {
-    summary.value = await portalApi.dashboard.summary({ range: range.value })
+    const data = await portalApi.dashboard.summary({ range: range.value })
+    if (isLatest()) summary.value = data
   } catch (error) {
-    toastError(error, '工作台数据加载失败')
+    if (isLatest()) toastError(error, '工作台数据加载失败')
   } finally {
-    loading.value = false
+    if (isLatest()) loading.value = false
   }
 }
 

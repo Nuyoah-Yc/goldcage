@@ -11,6 +11,9 @@ docker-compose.override.yml
 instances/
 /作者版/
 
+# 管理后台的桌面备份，含登录状态
+/backups/
+
 # 内部交接与备份文件
 HANDOFF.md
 *.bak
@@ -24,3 +27,8 @@ tools/input-repro/snap*.txt
 # 系统临时文件
 .DS_Store
 Thumbs.db
+
+# 后台管理脚手架：后端构建产物与本地运行时上传的文件（前端产物由 scaffold-vue/.gitignore 忽略）
+/scaffold-system/**/target/
+/scaffold-system/uploads/
+/scaffold-system/scaffold-admin/uploads/

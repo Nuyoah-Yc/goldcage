@@ -1,0 +1,137 @@
+# GoldCage 管理后台：在网页里创建、启动和管理远程桌面。桌面的全部配置存在数据库中，不需要 .env。
+#
+#   docker compose -f compose.admin.yaml up -d --build
+#   docker compose -f compose.admin.yaml exec backend cat /data/initial-admin-password   # 查看管理员 admin 的初始密码
+#   打开 http://127.0.0.1:5173，其他设备用这台电脑的局域网 IP
+#
+# Windows 双击 windows/admin.bat 即可完成以上步骤。
+#
+# 桌面容器由后端直接创建，不属于本编排：停止或更新管理后台不影响正在运行的桌面。
+# 数据库、Redis 和后端接口都不对外开放端口，只有网页监听 0.0.0.0，同一网络的设备都能打开。
+
+name: goldcage-admin
+
+# Docker 默认不限制容器日志大小，每个容器最多保留 30 MB
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    logging: *logging
+    environment:
+      POSTGRES_USER: postgres
+      # 只在本编排的内部网络可达，没有映射到宿主机
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: goldcage
+      TZ: Asia/Shanghai
+      PGTZ: Asia/Shanghai
+    volumes:
+      # PostgreSQL 18 镜像的数据目录位于 /var/lib/postgresql/18/docker，数据卷挂在上级目录
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # 走 TCP：初始化阶段的临时实例只开 socket，建库完成前不会被判为健康
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d goldcage"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    image: goldcage-admin-backend:1
+    logging: *logging
+    build:
+      context: ./scaffold-system
+      args:
+        # 可选，仅构建时使用：在命令前临时设置同名环境变量即可，如 MAVEN_MIRROR_URL=https://maven.aliyun.com/repository/public
+        MAVEN_MIRROR_URL: ${MAVEN_MIRROR_URL:-}
+        HTTP_PROXY: ${BUILD_PROXY:-}
+        HTTPS_PROXY: ${BUILD_PROXY:-}
+    # 登录签名密钥首次启动时随机生成，保存在数据卷里
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        umask 077
+        [ -s /data/jwt.secret ] || head -c 48 /dev/urandom | base64 -w 0 > /data/jwt.secret
+        JWT_SECRET="$$(cat /data/jwt.secret)"; export JWT_SECRET
+        exec java --enable-native-access=ALL-UNNAMED -jar /app/app.jar
+    environment:
+      DB_HOST: postgres
+      DB_NAME: goldcage
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      DB_TIMEZONE: Asia/Shanghai
+      REDIS_HOST: redis
+      API_DOCS_ENABLED: "false"
+      FILE_DIR: /data/files
+      # 首次启动为管理员 admin 生成随机密码，保存在这个文件里；自己改过密码后文件会被删除
+      INITIAL_ADMIN_PASSWORD_FILE: /data/initial-admin-password
+      DESKTOP_BACKUP_DIR: /backups
+      # JVM 时区与数据库会话时区保持一致，避免写入时间相差 8 小时
+      TZ: Asia/Shanghai
+    volumes:
+      - backend-data:/data
+      # 桌面备份存在宿主机上，Docker 重装后仍在。含登录状态，请妥善保管；用 ADMIN_BACKUP_DIR 换到其他位置
+      - ${ADMIN_BACKUP_DIR:-./backups}:/backups
+      # 管理桌面容器需要访问 Docker。能登录管理后台并操作桌面的人，等同于能控制宿主机的 Docker。
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # eclipse-temurin:25-jre 不含 curl / wget，用 bash 的 /dev/tcp 请求健康检查接口并确认返回 UP
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /api/health HTTP/1.0\r\n\r\n" >&3 && grep -q "\"status\":\"UP\"" <&3'
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  frontend:
+    image: goldcage-admin-frontend:1
+    logging: *logging
+    build:
+      context: ./scaffold-vue
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+        HTTP_PROXY: ${BUILD_PROXY:-}
+        HTTPS_PROXY: ${BUILD_PROXY:-}
+    ports:
+      # 监听全部网卡。能登录的人可以控制 Docker，请使用强密码；只想本机访问时设置 ADMIN_BIND=127.0.0.1
+      - "${ADMIN_BIND:-0.0.0.0}:${ADMIN_PORT:-5173}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+      start_interval: 1s
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  backend-data:

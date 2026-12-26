@@ -4,6 +4,7 @@ import { Field, Segmented, StatusTag, Switch, TextInput, type Column } from '@/c
 import { DictSelect, FormDialog, ListPage, PermissionButton } from '@/components/business'
 import PostLadder from '@/components/business/PostLadder.vue'
 import { systemApi } from '@/api'
+import { runBatch } from '@/composables/batch'
 import { useListPage } from '@/composables/list'
 import { useViewMode } from '@/composables/view'
 import { confirm } from '@/composables/confirm'
@@ -108,13 +109,8 @@ async function remove(row: PostRow) {
 async function batchRemove(ids: (string | number)[]) {
   const ok = await confirm({ title: '批量删除', message: `确认删除选中的 ${ids.length} 个岗位吗？`, confirmText: '删除', danger: true })
   if (!ok) return
-  try {
-    await Promise.all(ids.map(id => systemApi.posts.remove(Number(id))))
-    pushToast(`已删除 ${ids.length} 个岗位`)
-    await list.load()
-  } catch (error) {
-    toastError(error, '批量删除失败')
-  }
+  await runBatch(ids, id => systemApi.posts.remove(Number(id)), '删除', '个岗位')
+  await list.load()
 }
 </script>
 

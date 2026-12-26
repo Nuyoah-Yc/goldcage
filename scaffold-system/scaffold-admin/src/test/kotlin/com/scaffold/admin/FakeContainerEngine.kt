@@ -1,0 +1,220 @@
+package com.scaffold.admin
+
+import com.scaffold.modules.desktop.engine.ContainerEngine
+import com.scaffold.modules.desktop.engine.ContainerSnapshot
+import com.scaffold.modules.desktop.engine.ContainerSpec
+import com.scaffold.modules.desktop.engine.EngineException
+import com.scaffold.modules.desktop.engine.EngineInfo
+import com.scaffold.modules.desktop.engine.ExecResult
+import com.scaffold.modules.desktop.engine.LocalImage
+import com.scaffold.modules.desktop.engine.MountSpec
+import com.scaffold.modules.desktop.engine.StatsSample
+import org.springframework.context.annotation.Primary
+import org.springframework.stereotype.Component
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+
+/** 内存版容器引擎：接口测试不创建真实容器，也不会碰到本机正在使用的桌面。 */
+@Primary
+@Component
+class FakeContainerEngine : ContainerEngine {
+
+    val containers = ConcurrentHashMap<String, ContainerSnapshot>()
+    val specs = ConcurrentHashMap<String, ContainerSpec>()
+    val files = ConcurrentHashMap<String, String>()
+    val networks: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    val removedVolumes = CopyOnWriteArrayList<String>()
+
+    /** 数据卷内容：卷名 → 文字，备份与恢复测试据此核对。 */
+    val volumes = ConcurrentHashMap<String, String>()
+    val helpers = ConcurrentHashMap<String, List<MountSpec>>()
+    private val listeners = CopyOnWriteArrayList<() -> Unit>()
+    private val sequence = AtomicInteger()
+
+    /** 容器启动后的健康状态；设为 starting 可以让启动停在等待阶段。 */
+    @Volatile
+    var healthAfterStart = "healthy"
+
+    /** 不为空时，创建容器以此原因失败。 */
+    @Volatile
+    var createFailure: String? = null
+
+    /** 读取数据卷前执行，可以抛出异常或等待，用来模拟备份失败和耗时较长的备份。 */
+    @Volatile
+    var beforeArchive: () -> Unit = {}
+
+    @Volatile
+    var available = true
+
+    @Volatile
+    var loginStatus = "401"
+
+    fun reset() {
+        containers.clear()
+        specs.clear()
+        files.clear()
+        networks.clear()
+        removedVolumes.clear()
+        volumes.clear()
+        helpers.clear()
+        beforeArchive = {}
+        healthAfterStart = "healthy"
+        createFailure = null
+        available = true
+        loginStatus = "401"
+    }
+
+    /** 直接放入一个容器，用来模拟由启动脚本创建的桌面。 */
+    fun put(container: ContainerSnapshot) {
+        containers[container.id] = container
+    }
+
+    private fun changed() = listeners.forEach { it() }
+
+    private fun requireAvailable() {
+        if (!available) throw EngineException("无法连接 Docker，请确认 Docker 已启动")
+    }
+
+    override fun info(): EngineInfo {
+        requireAvailable()
+        return EngineInfo("test", 8, 16L shl 30)
+    }
+
+    override fun list(labels: Map<String, String?>): List<ContainerSnapshot> {
+        requireAvailable()
+        return containers.values.filter { item -> labels.all { (key, value) -> item.labels.containsKey(key) && (value == null || item.labels[key] == value) } }
+    }
+
+    override fun publishedPorts(): Set<Int> {
+        requireAvailable()
+        return containers.values.filter { it.running }.flatMap { it.ports.values }.map { it.hostPort }.toSet()
+    }
+
+    override fun imageId(image: String): String? {
+        requireAvailable()
+        return images().firstOrNull { image in it.tags }?.id ?: "sha256:gateway".takeIf { "sing-box" in image }
+    }
+
+    override fun images(): List<LocalImage> {
+        requireAvailable()
+        val desktop = mapOf("org.opencontainers.image.title" to "GoldCage")
+        return listOf(
+            LocalImage("sha256:desktop3", listOf("goldcage-desktop:3"), 1000, Instant.parse("2026-12-25T00:00:00Z"), desktop),
+            LocalImage("sha256:desktop2", listOf("goldcage-desktop:2"), 1000, Instant.parse("2026-12-01T00:00:00Z"), desktop),
+            LocalImage("sha256:other", listOf("nginx:latest"), 1000, Instant.parse("2026-12-25T00:00:00Z"), emptyMap()),
+        )
+    }
+
+    /** 与真实镜像一致：用 Compose 构建的桌面镜像自带项目名和服务名标签，用它创建的容器都会继承。 */
+    private fun imageLabels(image: String): Map<String, String> =
+        if (image.startsWith("goldcage-desktop")) mapOf("com.docker.compose.project" to "legacy", "com.docker.compose.service" to "desktop") else emptyMap()
+
+    override fun pull(image: String, onProgress: (Int) -> Unit) = onProgress(100)
+
+    override fun create(spec: ContainerSpec): String {
+        requireAvailable()
+        createFailure?.let { throw EngineException(it) }
+        val id = "fake-${sequence.incrementAndGet()}"
+        specs[id] = spec
+        containers[id] = ContainerSnapshot(
+            id = id, name = spec.name, image = spec.image, imageId = imageId(spec.image).orEmpty(), state = "created",
+            hostname = spec.hostname.orEmpty(), networkMode = spec.networkMode, memoryBytes = spec.memoryBytes ?: 0, nanoCpus = spec.nanoCpus ?: 0,
+            env = spec.env, labels = imageLabels(spec.image) + spec.labels, ports = spec.ports, mounts = spec.mounts.associate { it.target to it.source },
+        )
+        changed()
+        return id
+    }
+
+    override fun start(id: String) {
+        containers.computeIfPresent(id) { _, item -> if (item.running) item else item.copy(state = "running", health = healthAfterStart, startedAt = Instant.now()) }
+            ?: throw EngineException("启动容器失败：容器不存在")
+        changed()
+    }
+
+    override fun stop(id: String, timeout: Duration) {
+        containers.computeIfPresent(id) { _, item -> if (item.running) item.copy(state = "exited", health = null, exitCode = 0) else item }
+        changed()
+    }
+
+    override fun remove(id: String) {
+        if (helpers.remove(id) != null) return
+        containers.remove(id)
+        changed()
+    }
+
+    override fun ensureNetwork(name: String, labels: Map<String, String>) {
+        networks += name
+    }
+
+    override fun removeNetwork(name: String) {
+        networks -= name
+    }
+
+    override fun removeVolume(name: String) {
+        removedVolumes += name
+    }
+
+    override fun readFile(id: String, path: String): ByteArray? = files["$id:$path"]?.toByteArray()
+
+    override fun logs(id: String, tail: Int): String = "2026-12-25T00:00:00.000000000Z [init] 测试日志 ${containers[id]?.name}\n"
+
+    override fun exec(id: String, command: List<String>, user: String?, timeout: Duration): ExecResult {
+        val text = when {
+            "http://127.0.0.1:3000/" in command -> loginStatus
+            command.last().startsWith("https://") -> "204 0.120"
+            else -> return ExecResult(0, screenshot(), "")
+        }
+        return ExecResult(0, text.toByteArray(), "")
+    }
+
+    private fun screenshot(): ByteArray {
+        val width = 1280
+        val height = 720
+        val buffer = ByteBuffer.allocate(100 + width * height * 4)
+        listOf(100, 7, 2, 24, width, height, 0, 0, 32, 0, 32, 32, width * 4, 5, 0xff0000, 0xff00, 0xff, 8, 0, 0, width, height, 0, 0, 0).forEach(buffer::putInt)
+        return ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(buffer.array()) } }.toByteArray()
+    }
+
+    override fun directoryExists(image: String, path: String): Boolean = false
+
+    override fun createHelper(image: String, command: List<String>, mounts: List<MountSpec>, labels: Map<String, String>): String =
+        "helper-${sequence.incrementAndGet()}".also { helpers[it] = mounts }
+
+    override fun runHelper(id: String, timeout: Duration): Int {
+        helpers.getValue(id).forEach { volumes[it.source] = "" }
+        return 0
+    }
+
+    override fun openArchive(id: String, path: String): InputStream {
+        beforeArchive()
+        val volume = helpers.getValue(id).single { it.target == path }.source
+        return "$path=${volumes[volume].orEmpty()}".byteInputStream()
+    }
+
+    override fun extractArchive(id: String, directory: String, tar: InputStream) {
+        val (path, content) = GZIPInputStream(tar).readAllBytes().toString(Charsets.UTF_8).split("=", limit = 2)
+        check(path.substringBeforeLast('/').ifEmpty { "/" } == directory) { "解压位置不对：$directory" }
+        volumes[helpers.getValue(id).single { it.target == path }.source] = content
+    }
+
+    override fun watchEvents(onEvent: () -> Unit, onClosed: () -> Unit): Closeable {
+        listeners += onEvent
+        return Closeable { listeners -= onEvent }
+    }
+
+    override fun watchStats(id: String, onSample: (StatsSample) -> Unit, onClosed: () -> Unit): Closeable {
+        val at = Instant.now()
+        onSample(StatsSample(at, 0.5, 100, 1000, 0, 0))
+        onSample(StatsSample(at.plusSeconds(1), 2.0, 400, 1000, 2048, 1024))
+        return Closeable { }
+    }
+}

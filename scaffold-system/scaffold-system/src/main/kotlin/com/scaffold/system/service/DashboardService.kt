@@ -1,12 +1,13 @@
 package com.scaffold.system.service
 
+import com.scaffold.framework.security.currentUsername
 import com.scaffold.system.mapper.DashboardMapper
 import org.springframework.stereotype.Service
 import java.time.LocalDate
 import kotlin.math.abs
 
 @Service
-class DashboardService(private val mapper: DashboardMapper) {
+class DashboardService(private val mapper: DashboardMapper, private val permissionResolver: SystemPermissionResolver) {
 
     fun summary(range: String): Map<String, Any?> {
         val hours = when (range) {
@@ -21,7 +22,8 @@ class DashboardService(private val mapper: DashboardMapper) {
             "trend" to trend(hours),
             "trendPrev" to if (hours <= 24) mapper.countLoginsPrev24h() else mapper.countLoginsPrevDays(hours / 24),
             "dailyOps" to dailyOps(),
-            "activities" to mapper.selectActivities(),
+            // 登录动态含账号和失败原因，与登录日志同一权限；没有权限时返回空列表
+            "activities" to if (permissionResolver.hasPermission(currentUsername(), "monitor:loginlog:list")) mapper.selectActivities() else emptyList(),
             "roleDist" to mapper.selectRoleDistribution(),
             "trendTotal" to totalCalls,
             "successRate" to if (totalCalls > 0) Math.round(successCalls * 1000.0 / totalCalls) / 10.0 else 100.0,

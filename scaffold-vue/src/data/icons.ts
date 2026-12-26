@@ -56,6 +56,12 @@ export const ICON_PATHS: Record<string, string> = {
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   power: 'M12 3v8m5.7-4.7a8 8 0 1 1-11.4 0',
   ban: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM5.6 5.6l12.8 12.8',
+  stop: 'M7 7h10v10H7V7z',
+  external: 'M14 4h6v6m0-6-9 9m7 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+  terminal: 'M3 4h18v16H3V4zm4 5 3 3-3 3m6 0h4',
+  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.500 2.600 3.800 5.700 3.800 9s-1.300 6.400-3.800 9c-2.500-2.600-3.800-5.700-3.800-9S9.500 5.600 12 3z',
+  cpu: 'M7 7h10v10H7V7zm3 3h4v4h-4v-4zM10 3v4m4-4v4m-4 10v4m4-4v4M3 10h4m-4 4h4m10-4h4m-4 4h4',
+  link: 'M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1 1m2 3.700a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1',
 
   // 方向
   chevronRight: 'm9 6 6 6-6 6',
@@ -81,5 +87,5 @@ export const ICON_PATHS: Record<string, string> = {
 export const MENU_ICON_OPTIONS = [
   'dashboard', 'gear', 'users', 'user', 'role', 'shield', 'menu', 'dept', 'post', 'dict', 'log', 'file',
   'lock', 'tool', 'command', 'code', 'database', 'monitor', 'layers', 'grid', 'home', 'chart', 'activity',
-  'clock', 'bell', 'mail', 'key', 'sliders',
+  'clock', 'bell', 'mail', 'key', 'sliders', 'terminal', 'globe', 'cpu',
 ]

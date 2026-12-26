@@ -51,9 +51,8 @@
   --edge: inset 0 1px 0 rgba(255, 255, 255, .92);
   --edge-strong: inset 0 1px 0 rgba(255, 255, 255, .98);
 
-  /* ── 场景面：舞台、外框、画布与四种玻璃配方的底色 ─────────── */
+  /* ── 场景面：舞台、画布与四种玻璃配方的底色 ─────────── */
   --stage: #dfe3e2;
-  --frame: #17191d;
   --canvas: #f6f8f7;
   --rail-bg: rgba(250, 251, 250, .92);
   --pill-bg: linear-gradient(145deg, rgba(255, 255, 255, .93), rgba(246, 251, 249, .62));
@@ -170,7 +169,6 @@
   --edge-strong: inset 0 1px 0 rgba(255, 255, 255, .09);
 
   --stage: #090b0c;
-  --frame: #000;
   --canvas: #121517;
   --rail-bg: rgba(22, 26, 28, .94);
   --pill-bg: linear-gradient(145deg, rgba(255, 255, 255, .11), rgba(255, 255, 255, .05));

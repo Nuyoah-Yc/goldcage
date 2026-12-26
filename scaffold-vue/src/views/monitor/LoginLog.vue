@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, type LocationQuery } from 'vue-router'
 import Icon from '@/components/Icon.vue'
 import { DateRangePicker, Field, Metric, SectionLabel, Segmented, Select, Tag, TextInput, type Column } from '@/components/ui'
 import { ListPage, PermissionButton } from '@/components/business'
@@ -9,7 +9,10 @@ import HeatGrid from '@/components/charts/HeatGrid.vue'
 import { systemApi, type LoginHeatmap, type LoginLogStats, type StatsRange } from '@/api'
 import { useViewMode } from '@/composables/view'
 import { revealCascade } from '@/composables/motion'
+import { runBatch } from '@/composables/batch'
 import { useListPage } from '@/composables/list'
+import { onQueryChange, queryText } from '@/composables/query'
+import { createLatest } from '@/utils/latest'
 import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
 
@@ -39,11 +42,14 @@ const range = ref<StatsRange>('24h')
 const stats = ref<LoginLogStats | null>(null)
 const series = computed(() => stats.value?.series ?? [])
 
+const latestStats = createLatest()
 async function loadStats() {
+  const isLatest = latestStats()
   try {
-    stats.value = await systemApi.loginLogs.stats(range.value)
+    const data = await systemApi.loginLogs.stats(range.value)
+    if (isLatest()) stats.value = data
   } catch (error) {
-    toastError(error, '统计加载失败')
+    if (isLatest()) toastError(error, '统计加载失败')
   }
 }
 /* ── 02 热力：星期 × 小时；03 异常：失败聚合告警，点卡片带条件筛选明细 ── */
@@ -54,16 +60,20 @@ const heatLoading = ref(false)
 const heatDays = computed<7 | 30>(() => (range.value === '30d' ? 30 : 7))
 const alerts = ref<HTMLElement | null>(null)
 
+const latestHeat = createLatest()
 async function loadHeat() {
+  const isLatest = latestHeat()
   heatLoading.value = true
   try {
-    heat.value = await systemApi.loginLogs.heatmap(heatDays.value)
+    const data = await systemApi.loginLogs.heatmap(heatDays.value)
+    if (!isLatest()) return
+    heat.value = data
     await nextTick()
     revealCascade(alerts.value, '.alert-card', 0.06)
   } catch (error) {
-    toastError(error, '登录热力加载失败')
+    if (isLatest()) toastError(error, '登录热力加载失败')
   } finally {
-    heatLoading.value = false
+    if (isLatest()) heatLoading.value = false
   }
 }
 
@@ -77,14 +87,16 @@ function inspect(item: LoginHeatmap['anomalies'][number]) {
 }
 
 const route = useRoute()
+/** 问答与告警跳转带来的筛选条件 */
+function applyQuery(query: LocationQuery) {
+  list.query.keyword = queryText(query.keyword)
+  list.query.status = query.status === '0' || query.status === '1' ? query.status : ''
+  list.search()
+}
+onQueryChange(applyQuery)
 watch(range, () => { loadStats(); loadHeat() })
 onMounted(() => {
-  // 问答与告警跳转带来的筛选条件
-  if (typeof route.query.keyword === 'string') {
-    list.query.keyword = route.query.keyword
-    if (route.query.status === '0' || route.query.status === '1') list.query.status = route.query.status
-    list.search()
-  }
+  if (typeof route.query.keyword === 'string') applyQuery(route.query)
   loadStats()
   loadHeat()
 })
@@ -92,15 +104,10 @@ onMounted(() => {
 async function batchRemove(ids: (string | number)[]) {
   const ok = await confirm({ title: '删除日志', message: `确认删除选中的 ${ids.length} 条登录日志吗？`, confirmText: '删除', danger: true })
   if (!ok) return
-  try {
-    await Promise.all(ids.map(id => systemApi.loginLogs.remove(id)))
-    pushToast(`已删除 ${ids.length} 条日志`)
-    await list.load()
-    loadStats()
-    loadHeat()
-  } catch (error) {
-    toastError(error, '日志删除失败')
-  }
+  await runBatch(ids, id => systemApi.loginLogs.remove(id), '删除', '条日志')
+  await list.load()
+  loadStats()
+  loadHeat()
 }
 
 async function clearAll() {

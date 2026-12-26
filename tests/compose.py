@@ -114,6 +114,25 @@ class ComposeTests(unittest.TestCase):
                 self.assertEqual(env["SELKIES_MICROPHONE_ON_START"], value or "false")
                 self.assertEqual(env["SELKIES_WEBCAM_ON_START"], value or "false")
 
+    def test_admin_console(self):
+        # 管理后台不依赖 .env；只有网页映射到宿主机，默认监听全部网卡；只有后端能访问 Docker。
+        shutil.copyfile(ROOT / "compose.admin.yaml", self.directory / "compose.admin.yaml")
+        result = subprocess.run(["docker", "compose", "-f", "compose.admin.yaml", "config", "--format", "json"],
+                                env=self.env, cwd=self.directory, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, "Admin Compose configuration failed")
+        services = json.loads(result.stdout)["services"]
+        published = [(name, port["host_ip"], port["published"], port["target"])
+                     for name, service in services.items() for port in service.get("ports", [])]
+        self.assertEqual(published, [("frontend", "0.0.0.0", "5173", 80)])
+        sockets = [name for name, service in services.items()
+                   if any(volume["target"] == "/var/run/docker.sock" for volume in service.get("volumes", []))]
+        self.assertEqual(sockets, ["backend"])
+        # 备份要落在宿主机目录，不能只存在 Docker 的数据卷里；所有容器的日志都有上限。
+        backups = [volume for volume in services["backend"]["volumes"] if volume["target"] == "/backups"]
+        self.assertEqual([(volume["type"], Path(volume["source"]).name) for volume in backups], [("bind", "backups")])
+        for name, service in services.items():
+            self.assertEqual(service["logging"]["options"], {"max-size": "10m", "max-file": "3"}, name)
+
     def test_pinned_base_and_profile(self):
         dockerfile = (self.directory / "desktop/Dockerfile").read_text(encoding="utf-8")
         self.assertRegex(dockerfile, re.compile(r"^ARG BASE_IMAGE=\S+" + DIGEST, re.M))

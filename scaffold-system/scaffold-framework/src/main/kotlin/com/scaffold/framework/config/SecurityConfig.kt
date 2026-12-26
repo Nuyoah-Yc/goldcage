@@ -3,6 +3,7 @@ package com.scaffold.framework.config
 import com.scaffold.framework.security.JwtAuthenticationFilter
 import com.scaffold.framework.security.RestAccessDeniedHandler
 import com.scaffold.framework.security.RestAuthenticationEntryPoint
+import jakarta.servlet.DispatcherType
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -20,6 +21,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter
+import org.springframework.security.web.util.matcher.DispatcherTypeRequestMatcher
 
 @Configuration
 @EnableWebSecurity
@@ -43,6 +45,8 @@ class SecurityConfig {
                 accessDeniedHandler = restAccessDeniedHandler
             }
             authorizeHttpRequests {
+                // 推送等异步响应结束时会再分派一次，此时请求早已通过校验，且登录信息不再保留
+                authorize(DispatcherTypeRequestMatcher(DispatcherType.ASYNC), permitAll)
                 authorize("/api/health", permitAll)
                 authorize("/api/auth/captcha", permitAll)
                 authorize("/api/auth/login", permitAll)

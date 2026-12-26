@@ -1,0 +1,403 @@
+package com.scaffold.modules.desktop.service
+
+import com.scaffold.common.exception.BusinessException
+import com.scaffold.modules.desktop.domain.BackupManifest
+import com.scaffold.modules.desktop.domain.DesktopContainers
+import com.scaffold.modules.desktop.domain.DesktopInstance
+import com.scaffold.modules.desktop.domain.DesktopStatus
+import com.scaffold.modules.desktop.domain.NetworkCheck
+import com.scaffold.modules.desktop.domain.OperationKind
+import com.scaffold.modules.desktop.domain.ProxyType
+import com.scaffold.modules.desktop.domain.RemoveScope
+import com.scaffold.modules.desktop.domain.networkDetached
+import com.scaffold.modules.desktop.domain.resolveStatus
+import com.scaffold.modules.desktop.engine.ContainerEngine
+import com.scaffold.modules.desktop.engine.ContainerSnapshot
+import com.scaffold.modules.desktop.engine.EngineException
+import com.scaffold.modules.desktop.engine.isVolumeName
+import com.scaffold.modules.desktop.mapper.DesktopMapper
+import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.DisposableBean
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.boot.context.event.ApplicationReadyEvent
+import org.springframework.context.event.EventListener
+import org.springframework.stereotype.Component
+import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/**
+ * 桌面的启动、停止、重启和删除。启动可能要几分钟，所以都在后台执行：接口立即返回，进度通过 [DesktopMonitor] 推送。
+ * 同一台桌面同一时间只执行一个操作；停止和删除可以打断正在进行的启动和备份。
+ */
+@Component
+class DesktopOperator(
+    private val engine: ContainerEngine,
+    private val mapper: DesktopMapper,
+    private val specs: DesktopSpecs,
+    private val monitor: DesktopMonitor,
+    private val backups: DesktopBackups,
+    @Value("\${scaffold.desktop.poll-interval:1s}") private val pollInterval: Duration,
+    @Value("\${scaffold.desktop.recover-delay:20s}") private val recoverDelay: Duration,
+    @Value("\${scaffold.desktop.recover-interval:30s}") private val recoverInterval: Duration,
+) : DisposableBean {
+
+    private val threads = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("desktop-operator-", 0).factory())
+    private val locks = ConcurrentHashMap<Long, ReentrantLock>()
+
+    /** 操作被后来的停止或删除打断。 */
+    private class CancelledException : RuntimeException()
+
+    fun start(instance: DesktopInstance) = submit(instance, OperationKind.START) { bringUp(it, instance.id, restart = false) }
+
+    fun restart(instance: DesktopInstance) = submit(instance, OperationKind.RESTART) { bringUp(it, instance.id, restart = true) }
+
+    fun stop(instance: DesktopInstance) = submit(instance, OperationKind.STOP) { operation ->
+        mapper.updateDesired(instance.id, false)
+        val containers = monitor.containersOf(instance)
+        monitor.step(operation, "正在停止桌面")
+        containers.desktop?.let { engine.stop(it.id, STOP_TIMEOUT) }
+        monitor.step(operation, "正在停止网关")
+        containers.gateway?.let { engine.stop(it.id, STOP_TIMEOUT) }
+    }
+
+    fun remove(instance: DesktopInstance, scope: RemoveScope, operatorName: String) = submit(instance, OperationKind.REMOVE) { operation ->
+        if (scope != RemoveScope.RECORD) {
+            monitor.step(operation, "正在删除容器")
+            removeContainers(instance, monitor.containersOf(instance))
+        }
+        if (scope == RemoveScope.DATA) {
+            // 代码、下载等目录可以和其他桌面共用同一个数据卷，还有桌面在用的必须留下
+            val shared = mapper.selectAll().filter { it.id != instance.id }.flatMap { it.sources().values }.toSet()
+            for (volume in instance.sources().values.filter { isVolumeName(it) && it !in shared }.distinct()) {
+                monitor.step(operation, "正在删除数据卷 $volume")
+                engine.removeVolume(volume)
+            }
+        }
+        mapper.softDelete(instance.id, operatorName)
+        monitor.warn(instance.id, null)
+        locks.remove(instance.id)
+    }
+
+    /** 备份前先关闭桌面，避免浏览器等程序的数据只写了一半；原来在运行的，备份后恢复运行，备份失败也一样。 */
+    fun backup(instance: DesktopInstance, remark: String?, operatorName: String) = submit(instance, OperationKind.BACKUP) { operation ->
+        val running = shutDown(operation, instance)
+        val failure = try {
+            backups.save(instance, remark, operatorName) { progress(operation, it) }
+            null
+        } catch (ex: CancelledException) {
+            throw ex
+        } catch (ex: Exception) {
+            ex
+        }
+        if (running) {
+            try {
+                bringUp(operation, instance.id, restart = false)
+            } catch (ex: EngineException) {
+                throw if (failure == null) EngineException("数据已备份，但桌面没有恢复运行：${ex.message}", ex) else failure.apply { addSuppressed(ex) }
+            }
+        }
+        failure?.let { throw it }
+    }
+
+    /** 用备份覆盖现有数据。先确认备份完好才关闭桌面；中途失败时数据不完整，保持停止，等用户重新恢复。 */
+    fun restore(instance: DesktopInstance, backup: BackupManifest) = submit(instance, OperationKind.RESTORE) { operation ->
+        backups.using(backup) {
+            backups.verify(backup) { progress(operation, it) }
+            val running = shutDown(operation, instance)
+            mapper.updateDesired(instance.id, false)
+            try {
+                backups.load(instance, backup) { progress(operation, it) }
+            } catch (ex: EngineException) {
+                throw EngineException("${ex.message}。桌面的数据可能不完整，请重新恢复后再启动", ex)
+            }
+            mapper.updateKeyring(instance.id, backup.keyringPassword)
+            if (running) bringUp(operation, instance.id, restart = false)
+        }
+    }
+
+    /** 关闭正在运行的桌面，返回原来是否在运行；网关不用停。 */
+    private fun shutDown(operation: DesktopOperation, instance: DesktopInstance): Boolean {
+        val desktop = monitor.containersOf(instance).desktop?.takeIf { it.running } ?: return false
+        progress(operation, "正在关闭桌面")
+        engine.stop(desktop.id, STOP_TIMEOUT)
+        return true
+    }
+
+    // ── 调度 ──
+
+    private fun submit(instance: DesktopInstance, kind: OperationKind, block: (DesktopOperation) -> Unit) {
+        val operation = DesktopOperation(kind)
+        val running = monitor.beginOperation(instance.id, operation)
+        if (running != null) {
+            val interrupts = kind in INTERRUPTING && running.kind in INTERRUPTIBLE
+            if (!interrupts) throw BusinessException("「${instance.instanceName}」正在${running.kind.text}，请稍候")
+            // 先占住位置再等被打断的操作退出，期间页面显示新的操作
+            running.cancelled = true
+            monitor.endOperation(instance.id, running)
+            if (monitor.beginOperation(instance.id, operation) != null) throw BusinessException("「${instance.instanceName}」正在处理其他操作，请稍候")
+        }
+        threads.execute {
+            try {
+                locks.computeIfAbsent(instance.id) { ReentrantLock() }.withLock { run(instance, kind, operation, block) }
+            } finally {
+                monitor.endOperation(instance.id, operation)
+            }
+        }
+    }
+
+    private fun run(instance: DesktopInstance, kind: OperationKind, operation: DesktopOperation, block: (DesktopOperation) -> Unit) {
+        try {
+            mapper.updateError(instance.id, null)
+            block(operation)
+        } catch (_: CancelledException) {
+            log.info("「{}」的{}已被打断", instance.instanceName, kind.text)
+        } catch (_: InterruptedException) {
+            log.info("「{}」的{}因后端关闭而中断", instance.instanceName, kind.text)
+        } catch (ex: Exception) {
+            val message = (ex as? EngineException)?.message ?: "系统内部错误，请查看后端日志"
+            log.warn("「{}」{}失败：{}", instance.instanceName, kind.text, message, ex)
+            mapper.updateError(instance.id, "${kind.text}失败：$message".take(MAX_ERROR))
+        }
+    }
+
+    // ── 启动 ──
+
+    private fun bringUp(operation: DesktopOperation, id: Long, restart: Boolean) {
+        // 排队期间配置可能又改过，以最新的为准
+        val instance = mapper.selectById(id) ?: return
+        mapper.updateDesired(id, true)
+        monitor.warn(id, null)
+
+        progress(operation, "正在检查镜像")
+        val desktopImage = engine.imageId(instance.image)
+            ?: throw EngineException("本机没有镜像 ${instance.image}，请先构建镜像，或在配置中换成已有的镜像")
+        val gatewayImage = monitor.gatewayImage()
+        if (engine.imageId(gatewayImage) == null) {
+            progress(operation, "正在拉取网关镜像")
+            engine.pull(gatewayImage) { percent -> progress(operation, "正在拉取网关镜像 $percent%") }
+        }
+
+        val hash = specs.fingerprint(instance, gatewayImage)
+        var containers = monitor.containersOf(instance)
+        val reusable = containers.complete && instance.appliedHash == hash && containers.desktop?.imageId == desktopImage
+        if (!reusable) {
+            if (containers.all.isNotEmpty()) {
+                progress(operation, "正在按新配置重建容器")
+                removeContainers(instance, containers)
+            }
+            create(operation, instance, gatewayImage)
+            mapper.updateApplied(id, hash)
+            containers = monitor.containersOf(instance)
+        }
+        val gateway = containers.gateway ?: throw EngineException("网关容器创建后又被删除")
+        val desktop = containers.desktop ?: throw EngineException("桌面容器创建后又被删除")
+
+        // 桌面共用网关的网络：网关只要重启过，桌面就必须跟着重启
+        val refreshNetwork = restart || !gateway.running || networkDetached(gateway, desktop)
+        if (refreshNetwork && desktop.running) {
+            progress(operation, "正在停止桌面")
+            engine.stop(desktop.id, STOP_TIMEOUT)
+        }
+        if (restart && gateway.running) engine.stop(gateway.id, STOP_TIMEOUT)
+        progress(operation, "正在启动网关")
+        engine.start(gateway.id)
+        await(operation, gateway.id, instance, "网关", GATEWAY_TIMEOUT) { "正在等待网关就绪" }
+
+        progress(operation, "正在启动桌面")
+        engine.start(desktop.id)
+        await(operation, desktop.id, instance, "桌面", DESKTOP_TIMEOUT) { "正在等待桌面就绪${initProgress(desktop.id)}" }
+        verifyLogin(operation, desktop.id)
+        progress(operation, "正在检测网络")
+        monitor.warn(id, proxyWarning(instance, monitor.containersOf(instance)))
+    }
+
+    private fun create(operation: DesktopOperation, instance: DesktopInstance, gatewayImage: String) {
+        progress(operation, "正在创建网关")
+        engine.ensureNetwork(specs.networkName(instance), specs.labels(instance, ROLE_GATEWAY))
+        val gatewayId = engine.create(specs.gateway(instance, gatewayImage))
+        try {
+            progress(operation, "正在创建桌面")
+            engine.create(specs.desktop(instance, gatewayId, engine.directoryExists(instance.image, DMI_DIRECTORY)))
+        } catch (ex: RuntimeException) {
+            // 只剩网关的半成品会被显示成异常，创建失败时一并清理
+            runCatching { engine.remove(gatewayId) }
+            throw ex
+        }
+    }
+
+    private fun removeContainers(instance: DesktopInstance, containers: DesktopContainers) {
+        containers.desktop?.takeIf { it.running }?.let { engine.stop(it.id, STOP_TIMEOUT) }
+        containers.all.forEach { engine.remove(it.id) }
+        engine.removeNetwork(specs.networkName(instance))
+    }
+
+    /** 等待健康检查通过。首次启动要在线安装工具，可能超过健康检查的宽限期，所以只要容器还在运行就继续等。 */
+    private fun await(
+        operation: DesktopOperation,
+        id: String,
+        instance: DesktopInstance,
+        label: String,
+        timeout: Duration,
+        step: () -> String,
+    ) {
+        val deadline = System.nanoTime() + timeout.toNanos()
+        while (true) {
+            val container = monitor.containersOf(instance).all.firstOrNull { it.id == id }
+                ?: throw EngineException("${label}容器在启动过程中被删除")
+            if (container.healthy) return
+            if (container.state != "running" && container.state != "created") {
+                val reason = lastLogs(container)
+                // 自动重启策略会让它反复崩溃，先停下来
+                engine.stop(id, STOP_TIMEOUT)
+                throw EngineException("${label}启动后退出。$reason")
+            }
+            if (System.nanoTime() > deadline) throw EngineException("${label}超过 ${timeout.toMinutes()} 分钟没有就绪。${lastLogs(container)}")
+            progress(operation, step())
+            Thread.sleep(pollInterval)
+        }
+    }
+
+    private fun lastLogs(container: ContainerSnapshot): String {
+        container.error?.let { return it }
+        val lines = runCatching { engine.logs(container.id, 5) }.getOrDefault("").lines().filter { it.isNotBlank() }
+        return if (lines.isEmpty()) "没有日志输出" else "最近日志：" + lines.takeLast(2).joinToString(" ") { withoutTimestamp(it) }.take(400)
+    }
+
+    /** 桌面镜像的初始化脚本会输出 `[init]`、`[update]` 开头的说明，取最后一条显示给用户。 */
+    private fun initProgress(id: String): String {
+        val lines = runCatching { engine.logs(id, 30) }.getOrDefault("").lines().map(::withoutTimestamp)
+        val last = lines.lastOrNull { it.startsWith("[init]") || it.startsWith("[update]") } ?: return ""
+        return "：" + last.substringAfter("] ").take(80)
+    }
+
+    /** 核对桌面网页确实要求登录，避免因镜像或配置问题把没有密码的桌面开放出去。 */
+    private fun verifyLogin(operation: DesktopOperation, id: String) {
+        progress(operation, "正在核对登录保护")
+        val deadline = System.nanoTime() + LOGIN_TIMEOUT.toNanos()
+        while (true) {
+            val code = engine.exec(id, listOf("curl", "-q", "--noproxy", "*", "-s", "-m", "3", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:3000/")).text.trim()
+            if (code == "401") return
+            if (code.startsWith("2")) {
+                engine.stop(id, STOP_TIMEOUT)
+                throw EngineException("桌面没有要求登录，已自动停止。请检查所用镜像是否为本项目构建")
+            }
+            if (System.nanoTime() > deadline) throw EngineException("桌面网页服务没有响应（状态 $code），请查看桌面日志")
+            progress(operation, "正在核对登录保护")
+            Thread.sleep(pollInterval)
+        }
+    }
+
+    private fun proxyWarning(instance: DesktopInstance, containers: DesktopContainers): String? {
+        // 桌面已经可以使用，检测本身出错不算启动失败
+        val result = try {
+            checkNetwork(containers)
+        } catch (ex: EngineException) {
+            log.info("「{}」的网络检测没有完成：{}", instance.instanceName, ex.message)
+            NetworkCheck(false, null, null)
+        }
+        if (result.online) return null
+        val upstream = if (instance.proxyType == ProxyType.DIRECT) "" else "，请检查上游代理 ${instance.proxyHost}:${instance.proxyPort}"
+        return "桌面暂时无法上网$upstream"
+    }
+
+    /** 从桌面内访问一个固定的公网地址，检验网关、上游代理和 DNS 整条链路。 */
+    fun checkNetwork(containers: DesktopContainers): NetworkCheck {
+        val desktop = containers.desktop?.takeIf { it.running } ?: throw EngineException("桌面没有在运行")
+        val result = engine.exec(
+            desktop.id,
+            listOf("curl", "-q", "-s", "-m", "8", "-o", "/dev/null", "-w", "%{http_code} %{time_total}", CHECK_URL),
+            timeout = Duration.ofSeconds(15),
+        ).text.trim().split(" ")
+        if (result.first() == "204") return NetworkCheck(true, result.last().toDoubleOrNull()?.let { (it * 1000).toLong() }, null)
+        val gatewayLog = containers.gateway?.let { runCatching { engine.logs(it.id, 20) }.getOrNull() }.orEmpty()
+        return NetworkCheck(false, null, gatewayLog.lines().lastOrNull { "ERROR" in it }?.let(::gatewayError))
+    }
+
+    private fun progress(operation: DesktopOperation, text: String) {
+        if (operation.cancelled || Thread.currentThread().isInterrupted) throw CancelledException()
+        monitor.step(operation, text)
+    }
+
+    // ── 自动恢复 ──
+
+    /**
+     * 后端启动后先做一次开机恢复，之后定期检查断网的桌面。
+     *
+     * 开机恢复：Docker 重启后会先后拉起各个容器，但桌面依赖网关的网络，先于网关启动时会失败且不再重试。
+     * 网关在运行、桌面没起来或断网，而且用户没有要求停止的，自动重启。
+     */
+    @EventListener(ApplicationReadyEvent::class)
+    fun keepRecovering() {
+        threads.execute {
+            try {
+                Thread.sleep(recoverDelay)
+                recover("没有随 Docker 恢复") { _, containers -> containers.gateway?.running == true && resolveStatus(containers).status == DesktopStatus.ERROR }
+                var suspects = emptySet<Long>()
+                while (true) {
+                    Thread.sleep(recoverInterval)
+                    suspects = recoverDetached(suspects)
+                }
+            } catch (_: InterruptedException) {
+                // 后端正在关闭
+            }
+        }
+    }
+
+    /**
+     * 网关异常退出后 Docker 会自动拉起它，但桌面仍连着已经失效的旧网络，网页和外网都不通，只能重启桌面。
+     * 连续两次检查都断网才处理，避开用户自己正在重启容器的间隙。只处理断网：在别处停掉的桌面视为用户的意思。
+     */
+    private fun recoverDetached(suspects: Set<Long>): Set<Long> {
+        val detached = HashSet<Long>()
+        recover("因网关重启而断网") { id, containers ->
+            val gateway = containers.gateway
+            val desktop = containers.desktop
+            gateway != null && desktop != null && networkDetached(gateway, desktop) && detached.add(id) && id in suspects
+        }
+        return detached
+    }
+
+    private fun recover(reason: String, broken: (Long, DesktopContainers) -> Boolean) {
+        try {
+            for (instance in mapper.selectAll().filter { it.desiredRunning && monitor.operationOf(it.id) == null }) {
+                try {
+                    if (!broken(instance.id, monitor.containersOf(instance))) continue
+                    log.info("「{}」{}，自动重启桌面", instance.instanceName, reason)
+                    restart(instance)
+                } catch (ex: BusinessException) {
+                    log.info("「{}」正在执行其他操作，跳过自动恢复", instance.instanceName)
+                }
+            }
+        } catch (ex: Exception) {
+            log.debug("跳过远程桌面恢复检查：{}", ex.message)
+        }
+    }
+
+    override fun destroy() {
+        threads.shutdownNow()
+    }
+
+    companion object {
+        private val log = LoggerFactory.getLogger(DesktopOperator::class.java)
+        private val INTERRUPTING = setOf(OperationKind.STOP, OperationKind.REMOVE)
+
+        /** 恢复备份不能打断：清空之后停在半路，数据就不完整了。 */
+        private val INTERRUPTIBLE = setOf(OperationKind.START, OperationKind.RESTART, OperationKind.BACKUP)
+        private val STOP_TIMEOUT: Duration = Duration.ofSeconds(10)
+        private val GATEWAY_TIMEOUT: Duration = Duration.ofMinutes(1)
+        private val DESKTOP_TIMEOUT: Duration = Duration.ofMinutes(12)
+        private val LOGIN_TIMEOUT: Duration = Duration.ofSeconds(45)
+        private const val MAX_ERROR = 1000
+        private const val CHECK_URL = "https://www.gstatic.com/generate_204"
+        private val ANSI = Regex("\u001B\\[[0-9;]*m")
+
+        /** 网关日志形如 `时间 ERROR[序号] [连接号 耗时] 原因`，只保留原因。 */
+        internal fun gatewayError(line: String): String = line.replace(ANSI, "").replaceFirst(Regex("^.*?ERROR(\\[\\d+])?\\s*(\\[[^]]*]\\s*)?"), "").take(300)
+
+        /** 日志行以引擎加的时间戳开头。 */
+        internal fun withoutTimestamp(line: String): String = line.replaceFirst(Regex("^\\d{4}-\\d\\d-\\d\\dT\\S+ "), "")
+    }
+}

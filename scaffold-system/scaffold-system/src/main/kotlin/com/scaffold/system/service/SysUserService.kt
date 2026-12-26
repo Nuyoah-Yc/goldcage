@@ -41,6 +41,7 @@ class SysUserService(
     private val tokenStore: TokenStore,
     private val attemptLimiter: LoginAttemptLimiter,
     private val params: ParamReader,
+    private val grantGuard: GrantGuard,
 ) {
 
     /** 用户页所需的引用选项，避免为只读用户申请角色、岗位和参数管理权限。 */
@@ -113,7 +114,8 @@ class SysUserService(
         if (mapper.countUsername(username, null) > 0) {
             throw BusinessException("登录账号已存在")
         }
-        requireGrantableRoles(request.roleIds)
+        grantGuard.requireRoles(null, request.roleIds)
+        grantGuard.requireDept(null, request.deptId)
         val row = linkedMapOf<String, Any?>(
             "username" to username,
             "password" to (encodedPassword ?: passwordEncoder.encode(resolvePassword(request.password))),
@@ -136,7 +138,8 @@ class SysUserService(
     @Transactional
     fun updateUser(id: Long, request: UserWriteRequest) {
         requireManageableUser(id)
-        requireGrantableRoles(request.roleIds)
+        grantGuard.requireRoles(id, request.roleIds)
+        grantGuard.requireDept(id, request.deptId)
         request.status?.let { requireAllowedStatus(id, it) }
         if (id == BUILTIN_ADMIN_ID && request.roleIds != null &&
             roleMapper.selectRoleIdByCode(SystemPermissionResolver.SUPER_ADMIN) !in request.roleIds
@@ -178,6 +181,7 @@ class SysUserService(
     fun resetUserPassword(id: Long, request: UserPasswordResetRequest) {
         val password = resolvePassword(request.password)
         requireManageableUser(id)
+        grantGuard.requireNotStronger(id)
         if (mapper.resetUserPassword(id, passwordEncoder.encode(password), currentUsername()) == 0) {
             throw BusinessException("用户不存在或已删除")
         }
@@ -232,22 +236,13 @@ class SysUserService(
         if (password.length !in 6..64) {
             throw BusinessException("密码长度必须在6到64位之间")
         }
+        requireEncodable(password)
         return password
     }
 
     /** 作废用户的全部登录会话。 */
     private fun revokeSessions(userId: Long) {
         mapper.selectUsername(userId)?.let { tokenStore.revokeAll(it) }
-    }
-
-    /** 超级管理员角色只能由超级管理员授予。 */
-    private fun requireGrantableRoles(roleIds: List<Long>?) {
-        if (roleIds.isNullOrEmpty() || permissionResolver.isSuperAdmin(currentUsername())) {
-            return
-        }
-        if (roleMapper.selectRoleIdByCode(SystemPermissionResolver.SUPER_ADMIN) in roleIds) {
-            throw BusinessException("只有超级管理员才能授予超级管理员角色")
-        }
     }
 
     private fun replaceUserRoles(userId: Long, roleIds: List<Long>?) {

@@ -66,6 +66,18 @@ interface AuthMapper {
     )
     fun selectRouteMenus(@Param("userId") userId: Long?): List<MenuRow>
 
+    /** 用户经由启用的角色得到的菜单与按钮。 */
+    @Select(
+        """
+        SELECT DISTINCT rm.menu_id
+        FROM sys_user_role ur
+        JOIN sys_role r ON r.id = ur.role_id AND r.status = 1 AND r.deleted = 0
+        JOIN sys_role_menu rm ON rm.role_id = ur.role_id
+        WHERE ur.user_id = #{userId}
+        """
+    )
+    fun selectMenuIds(@Param("userId") userId: Long): List<Long>
+
     /** 超级管理员：全部启用的权限码 */
     @Select(
         """
@@ -106,6 +118,10 @@ interface AuthMapper {
     /** 登录成功后记录最近登录时间（sys_user.last_login_time），用户列表与看板据此展示 */
     @Update("UPDATE sys_user SET last_login_time = LOCALTIMESTAMP WHERE id = #{userId} AND deleted = 0")
     fun updateLastLoginTime(@Param("userId") userId: Long?)
+
+    /** 参数仍是 [old] 时换成 [value]；已被改过的不动。 */
+    @Update("UPDATE sys_config SET config_value = #{value} WHERE config_key = #{key} AND config_value = #{old}")
+    fun replaceConfigValue(@Param("key") key: String, @Param("old") old: String, @Param("value") value: String): Int
 
     @Update(
         """

@@ -10,6 +10,7 @@ import { useListPage } from '@/composables/list'
 import { confirm } from '@/composables/confirm'
 import { invalidateDict } from '@/composables/dict'
 import { pushToast, toastError } from '@/composables/toast'
+import { createLatest } from '@/utils/latest'
 import { fetchAllPages } from '@/utils/pages'
 import { pattern, required, validate } from '@/utils/validate'
 
@@ -128,19 +129,24 @@ const itemColumns: Column[] = [
 ]
 
 async function openData(row: TypeRow) {
+  // 先清掉上一个字典的数据，避免在加载期间把它们改到这个字典下
+  if (row.id !== current.value?.id) items.value = []
   current.value = row
   await loadItems()
 }
 
+const latestItems = createLatest()
 async function loadItems() {
   if (!current.value) return
+  const isLatest = latestItems()
   itemsLoading.value = true
   try {
-    items.value = (await systemApi.dictData.list(current.value.dictType)) as unknown as DataRow[]
+    const rows = (await systemApi.dictData.list(current.value.dictType)) as unknown as DataRow[]
+    if (isLatest()) items.value = rows
   } catch (error) {
-    toastError(error, '字典数据加载失败')
+    if (isLatest()) toastError(error, '字典数据加载失败')
   } finally {
-    itemsLoading.value = false
+    if (isLatest()) itemsLoading.value = false
   }
 }
 

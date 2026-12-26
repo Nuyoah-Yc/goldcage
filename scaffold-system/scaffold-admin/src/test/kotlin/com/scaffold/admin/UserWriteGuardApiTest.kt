@@ -160,6 +160,51 @@ class UserWriteGuardApiTest {
         }
     }
 
+    /** 能编辑用户、角色或菜单的人，都不能借此得到自己没有的权限。 */
+    @Test
+    fun operatorsCannotGrantMoreThanTheyHold() {
+        val suffix = System.nanoTime().toString()
+        val operatorId = insertOperator("guard_limit_$suffix", "DEPT")
+        val ownRole = roleIdsOf(operatorId).single()
+        jdbc.update("INSERT INTO sys_role_menu (role_id, menu_id) SELECT ?, id FROM sys_menu WHERE permission IN ('system:role:add', 'system:role:edit', 'system:menu:edit')", ownRole)
+        val strongRole = insertRole("guard_strong_$suffix", "SELF", "desktop:instance:connect")
+        val wideRole = insertRole("guard_wide_$suffix", "ALL")
+        val sameRole = insertRole("guard_same_$suffix", "DEPT", "system:user:list")
+        val strongUser = insertUser("guard_boss_$suffix", 6L, strongRole)
+        val headers = headersOf("guard_limit_$suffix")
+        val desktopMenus = jdbc.queryForList("SELECT id FROM sys_menu WHERE permission LIKE 'desktop:%'", Long::class.java)
+        val ownMenus = jdbc.queryForList("SELECT menu_id FROM sys_role_menu WHERE role_id = ?", Long::class.java, ownRole)
+
+        assertRejected(put("/api/system/roles/$ownRole", mapOf("menuIds" to ownMenus + desktopMenus), headers), "不能授予自己没有的菜单或按钮权限")
+        assertRejected(put("/api/system/roles/$ownRole", mapOf("dataScope" to "ALL"), headers), "不能授予超出自己范围的数据权限")
+        assertRejected(put("/api/system/roles/$ownRole", mapOf("dataScope" to "CUSTOM", "deptIds" to listOf(8)), headers), "不能授予超出自己范围的数据权限")
+        assertRejected(put("/api/system/users/$operatorId", mapOf("roleIds" to listOf(ownRole, strongRole)), headers), "不能分配权限超出自己的角色")
+        assertRejected(put("/api/system/users/$operatorId", mapOf("roleIds" to listOf(ownRole, wideRole)), headers), "不能授予超出自己范围的数据权限")
+        assertRejected(put("/api/system/users/$operatorId", mapOf("deptId" to 1), headers), "只能选择自己数据权限范围内的部门")
+        assertRejected(put("/api/system/users/$strongUser/password", mapOf("password" to "Taken@123"), headers), "不能重置权限超出自己的账号")
+        val held = jdbc.queryForObject("SELECT id FROM sys_menu WHERE permission = 'system:user:list'", Long::class.java)!!
+        assertRejected(put("/api/system/menus/$held", mapOf("permission" to "desktop:instance:connect"), headers), "只有超级管理员才能修改权限标识")
+        assertThat(roleIdsOf(operatorId)).containsExactly(ownRole)
+
+        // 自己有的可以给别人；对方原有的更大权限可以保留，不影响改其他字段
+        val colleague = insertUser("guard_peer_$suffix", 6L, null)
+        assertThat(put("/api/system/users/$colleague", mapOf("roleIds" to listOf(sameRole), "deptId" to 6), headers).statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(put("/api/system/users/$strongUser", mapOf("nickname" to "改名", "roleIds" to listOf(strongRole)), headers).statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(put("/api/system/roles/$ownRole", mapOf("menuIds" to ownMenus, "dataScope" to "DEPT"), headers).statusCode).isEqualTo(HttpStatus.OK)
+    }
+
+    @Test
+    fun menusCannotBeEditedIntoAnUnusableState() {
+        val headers = headersOf("admin")
+        val menuPage = jdbc.queryForObject("SELECT id FROM sys_menu WHERE permission = 'system:menu:list'", Long::class.java)!!
+        val parent = jdbc.queryForObject("SELECT parent_id FROM sys_menu WHERE id = ?", Long::class.java, menuPage)!!
+
+        assertRejected(put("/api/system/menus/$menuPage", mapOf("status" to 0), headers), "停用菜单管理后无法再从页面恢复，不能停用")
+        assertRejected(put("/api/system/menus/$menuPage", mapOf("path" to "/"), headers), "菜单的路由地址不能为空或根路径")
+        assertRejected(put("/api/system/menus/$menuPage", mapOf("parentId" to menuPage), headers), "上级菜单不能是自己或自己的下级")
+        assertRejected(put("/api/system/menus/$parent", mapOf("parentId" to menuPage), headers), "上级菜单不能是自己或自己的下级")
+    }
+
     /** 依次执行修改、停用、重置密码、删除。 */
     private fun writeAll(userId: Long, headers: HttpHeaders): List<ResponseEntity<JsonMap>> = listOf(
         put("/api/system/users/$userId", mapOf("nickname" to "已修改"), headers),
@@ -194,6 +239,13 @@ class UserWriteGuardApiTest {
             roleId,
         )
         return insertUser(name, 6L, roleId)
+    }
+
+    private fun insertRole(name: String, dataScope: String, vararg permissions: String): Long {
+        jdbc.update("INSERT INTO sys_role (role_name, role_code, data_scope, status, deleted) VALUES (?, ?, ?, 1, 0)", name, name, dataScope)
+        val roleId = jdbc.queryForObject("SELECT id FROM sys_role WHERE role_code = ?", Long::class.java, name)!!
+        permissions.forEach { jdbc.update("INSERT INTO sys_role_menu (role_id, menu_id) SELECT ?, id FROM sys_menu WHERE permission = ?", roleId, it) }
+        return roleId
     }
 
     private fun insertUser(username: String, deptId: Long, roleId: Long?): Long {

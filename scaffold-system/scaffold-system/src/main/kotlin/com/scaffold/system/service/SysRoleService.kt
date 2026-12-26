@@ -30,6 +30,7 @@ class SysRoleService(
     private val userMapper: SysUserMapper,
     private val menuMapper: SysMenuMapper,
     private val permissionResolver: SystemPermissionResolver,
+    private val grantGuard: GrantGuard,
 ) {
 
     fun roles(query: PageQuery, keyword: String?, status: Int?): PageResult<Map<String, Any?>> {
@@ -83,6 +84,8 @@ class SysRoleService(
         if (mapper.countRoleCode(code, null) > 0) {
             throw BusinessException("角色编码已存在")
         }
+        grantGuard.requireMenus(null, request.menuIds)
+        grantGuard.requireDataScope(null, request.dataScope, request.deptIds)
         val row = linkedMapOf<String, Any?>(
             "name" to name,
             "code" to code,
@@ -100,6 +103,8 @@ class SysRoleService(
 
     @Transactional
     fun updateRole(id: Long, request: RoleWriteRequest) {
+        grantGuard.requireMenus(id, request.menuIds)
+        grantGuard.requireDataScope(id, trimToNull(request.dataScope), request.deptIds)
         val row = mapOf(
             "name" to trimToNull(request.name),
             "dataScope" to trimToNull(request.dataScope),

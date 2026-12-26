@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="#快速部署">快速开始</a> ·
+  <a href="#网页管理后台">网页管理后台</a> ·
   <a href="#linux-部署">Linux 部署</a> ·
   <a href="docs/architecture.md">技术架构</a> ·
   <a href="#一机多开多个账号">一机多开</a> ·
@@ -87,6 +88,9 @@
 goldcage/
 ├─ compose.yaml                 容器编排（net 透明代理网关 + desktop 桌面）
 ├─ compose.dmi.yaml             DMI 硬件信息伪造覆盖层（按需自动启用）
+├─ compose.admin.yaml           网页管理后台的编排（数据库、Redis、后端、前端）
+├─ scaffold-system/             管理后台后端（Kotlin、Spring Boot），远程桌面模块在 scaffold-modules
+├─ scaffold-vue/                管理后台前端（Vue 3），远程桌面页面在 src/modules/desktop
 ├─ LICENSE                      许可证：PolyForm Noncommercial 1.0.0（禁止商用）
 ├─ .env.example                 环境变量模板（复制为 .env 使用）
 ├─ proxy/
@@ -98,17 +102,41 @@ goldcage/
 │  ├─ index.html                项目主页（可用 GitHub Pages 发布：Settings → Pages → main 分支的 /docs）
 │  ├─ assets/                   雪峰日出图标、官网和 README 用的雪山湖景图
 │  ├─ architecture.md           技术架构、隔离做法与已知限制
+│  ├─ remote-desktop-admin.md   网页管理后台的使用、接口、权限与实现说明
 │  └─ input-drop.md             中文输入丢字的原因、证据与修复
 ├─ tools/
 │  └─ input-repro/              丢字复现与回归测试工具（在桌面容器里运行）
 ├─ linux/                       Linux 命令行脚本和 Docker Engine 网络配置
-├─ mac/                         macOS 双击脚本（start / stop / update / check / config / rebuild）
-└─ windows/                     Windows 双击脚本与 .wslconfig 示例
+├─ mac/                         macOS 双击脚本（start / stop / update / check / config / rebuild / admin）
+├─ windows/                     Windows 双击脚本与 .wslconfig 示例
+├─ tests/                       离线检查，命令见「开发检查」
+└─ .github/workflows/ci.yml     推送和合并请求时自动运行离线检查
 ```
 
 ---
 
 ## 快速部署
+
+有两种用法，桌面镜像相同，可以同时使用：
+
+| 用法 | 配置存在哪里 | 适合 |
+|---|---|---|
+| [网页管理后台](#网页管理后台) | 数据库，在网页里修改 | 管理多台桌面，查看实时状态，多人分权限使用 |
+| 启动脚本（[Linux](#linux-部署)、[macOS 与 Windows](#macos-与-windows-部署)） | `.env` 和 `proxy/sing-box.json` | 只用一台桌面，或不想运行数据库 |
+
+### 网页管理后台
+
+在浏览器里新增、修改、启动、停止和删除桌面，实时查看状态、画面和资源占用。桌面的端口、密码、代理、内存、目录等配置都存在数据库里，不需要 `.env`。
+
+1. 安装并启动 Docker。首次使用先构建桌面镜像，约占 13 GB 磁盘：`docker build -t goldcage-desktop:3 desktop`。用启动脚本构建过的可以跳过。
+2. 启动管理后台。Windows 双击 `windows\admin.bat`，macOS 双击 `mac/admin.command`，Linux 运行 `bash linux/admin.sh`。第一次会先构建，完成后显示 `admin` 的初始密码。
+3. 打开 `http://127.0.0.1:5173`（其他设备用这台电脑的局域网 IP），用账号 `admin` 和上一步显示的初始密码登录，进入「远程桌面管理」。
+4. 点「新增桌面」。如果电脑上已有用启动脚本创建的桌面，点「接入已有桌面」即可登记到数据库，桌面不会中断，登录状态和文件保持不变。
+5. 升级镜像或清理数据之前，在桌面详情的「备份」里备份一次，需要时可以恢复到原来或新建的桌面。备份存在项目目录的 `backups` 文件夹，里面有登录状态，请妥善保管。
+
+忘记 `admin` 的密码时，运行 `windows\admin.bat reset-password`、`mac/admin.command reset-password` 或 `bash linux/admin.sh reset-password`。
+
+接入后请在网页里启动和停止这台桌面，不要再运行 `start` 脚本，否则两边会争用同一个端口。接口、权限、数据表和排查方法见[网页管理后台说明](docs/remote-desktop-admin.md)。
 
 ### Linux 部署
 
@@ -247,7 +275,7 @@ DESKTOP_HTTPS_PORT=3001
 DESKTOP_ALLOWED_ORIGINS=
 ```
 
-在现有的 `compose.override.yaml` 中合并以下端口配置，保留已有的 `desktop` 和 `secrets` 项。使用同一覆盖文件的多套实例要分别设置不同的 HTTPS 端口。
+在现有的 `compose.override.yaml` 中合并以下端口配置，保留已有的 `desktop` 和 `secrets` 项。覆盖文件对所有实例生效，每一套的 `.env` 都要设置各自不同的 HTTPS 端口，包括之后新建的实例，否则那一套无法启动。关闭 HTTPS 时，也要删掉这段端口配置。
 
 ```yaml
 services:
@@ -331,10 +359,11 @@ Mac 脚本也可以在终端里带实例名运行，例如 `mac/start.command wo
 
 **删除一套**（会永久删除这套的登录状态等数据，先确认不再需要）：
 ```bash
-docker compose -p goldcage-work --env-file instances/work/.env down
+docker compose -p goldcage-work --env-file instances/work/.env down -v
 docker volume rm desktop-work_config
 rm -r instances/work
 ```
+`-v` 会一并删除这一套的 `/workspace` 工作卷。需要留下里面的文件时，先复制出来，再删除。不加 `-v` 时，这些文件会出现在以后新建的同名实例里。
 
 Linux 和 Windows 脚本只管理默认实例。手动多开请使用独立的 Compose 项目名和配置文件。Linux 下还需使用 `-f compose.yaml -f linux/compose.linux.yaml`，并按需追加自定义覆盖文件和 `-f compose.dmi.yaml`。各账号均需遵守对应服务的使用条款。
 
@@ -365,13 +394,20 @@ Linux 和 Windows 脚本只管理默认实例。手动多开请使用独立的 C
 不再传递任意 Shell 命令、自动安装宿主机软件或同步钥匙串、环境和技能。撤销新授权时使用同一工具的 `--revoke` 和 `id_goldcage_tasks.pub`。
 ## 安全与注意事项
 
+- **网页管理后台能控制 Docker**。后端挂载了 `/var/run/docker.sock`，能登录后台并管理桌面的人等同于能控制这台电脑上的 Docker。网页默认监听 `0.0.0.0`，同一网络的设备都能打开登录页，请使用强密码，不要暴露到公网。只想本机访问时，设置环境变量 `ADMIN_BIND=127.0.0.1` 后重新启动。首次启动会为 `admin` 生成随机密码，登录后请自行修改。脚手架自带两个使用公开密码的演示账号，建议停用或改密码，见[说明](docs/remote-desktop-admin.md#启动与更新)。
+- **网页新建的桌面默认与宿主机隔离**。桌面里的程序连不到这台电脑和局域网的其他服务，也就打不开管理后台。需要 hostrun 时，在编辑页打开「访问宿主机」。用启动脚本创建的桌面，以及接入后还没改过这一项的桌面，仍可以访问宿主机。
 - **持久化运行与关键数据防误删**：
   - `net` 与 `desktop` 均已配置 `restart: unless-stopped`，配合 Docker Engine 或 Docker Desktop 开机自启，电脑重启后可自动恢复之前运行的容器。
   - 数据卷（名字见 `.env` 的 `DATA_VOLUME`，含所有登录态、Chrome 资料、Claude Code、SSH 密钥、身份文件）已在 `compose.yaml` 设为 `external: true`，即使误执行 `docker compose down -v` **也不会删除该卷**。旧版本安装没有设置 `DATA_VOLUME` 时，沿用原来的 `claudebox-home`。
-  - 如需备份数据卷到本机压缩包（把 `desktop_config` 换成你的卷名），或者直接用 `mac/rebuild.command`，它会先自动备份：
+  - 用网页管理后台时，直接在桌面详情的「备份」里操作。用启动脚本时，`mac/rebuild.command` 会先自动备份，其他系统可以手动备份：先停止桌面（运行中的浏览器数据可能只写了一半），再运行下面的命令，把 `desktop_config` 换成你的卷名。压缩包里有全部登录状态，只留给自己读取。
     ```bash
-    docker run --rm -v desktop_config:/src:ro -v "$PWD":/bak alpine tar czf /bak/desktop_config-backup.tar.gz -C /src .
+    docker run --rm -v desktop_config:/src:ro -v "$PWD":/bak alpine sh -c 'umask 077; tar czf /bak/desktop_config-backup.tar.gz -C /src .'
     ```
+  - 恢复时同样先停止桌面。下面的命令会清空数据卷现有的内容：
+    ```bash
+    docker run --rm -v desktop_config:/dst -v "$PWD":/bak:ro alpine sh -c 'tar tzf /bak/desktop_config-backup.tar.gz >/dev/null && find /dst -mindepth 1 -delete && tar xzf /bak/desktop_config-backup.tar.gz -C /dst'
+    ```
+  - 每次重建镜像后，旧镜像会留在本机，每个约 13 GB。确认新桌面正常后，用 `docker image prune` 清理没有标签的旧镜像。
 - **网络边界**。代理配置没有直连兜底。网关启动前检查 TUN 设备，无法据此保证宿主机代理的分流规则、排除网段或网关异常退出时的网络行为。
 - **切换网络时会短暂断网**：插拔网线、换 Wi‑Fi 时，部分代理软件（例如 Karing）会重启代理核心，容器会因此断网一两分钟，正在进行的 Claude 请求需要重发。网关已开启 DNS 乐观缓存，能让代理恢复后立即连通。修改 `proxy/sing-box.json` 后，用 `docker kill -s HUP goldcage-net-1` 热加载，不要重启 `net` 容器（会把桌面一起断网）。详见 [docs/architecture.md](docs/architecture.md)。
 - **Skill 共享**。显式配置 `SKILLS_DIR` 后，容器可写入对应宿主机目录。只共享专用副本，按需在容器中手动链接经审核的技能。
@@ -404,18 +440,21 @@ Linux 和 Windows 脚本只管理默认实例。手动多开请使用独立的 C
 
 ## 开发检查
 
-在仓库根目录运行以下命令。配置测试只执行 `docker compose config`。Linux、Windows 与 Mac 脚本测试会模拟 Docker 和网络响应，不会启动真实桌面。
+推送到 `main` 或提交合并请求时，GitHub Actions 会自动运行除集成验收以外的检查。也可以在仓库根目录手动运行：配置测试只执行 `docker compose config`。Linux、Windows 与 Mac 脚本测试会模拟 Docker 和网络响应，不会启动真实桌面。
 
 | 检查范围 | 命令 |
 |---|---|
 | Compose 配置和实例隔离 | `python tests/compose.py -v` |
 | Linux 部署脚本 | `bash linux/test-goldcage.sh` |
+| 管理后台启动脚本（Linux、macOS） | `bash linux/test-admin.sh` |
 | Windows 启动、登录和退出码 | `powershell -NoProfile -ExecutionPolicy Bypass -File windows/test-goldcage.ps1` |
 | Mac 启动、登录和重建检查 | `bash mac/test-goldcage.sh` |
 | 桌面初始化、更新错误和临时目录保护 | `bash tests/desktop-scripts.sh` |
 | hostrun 授权和撤销，已安装 tmux 时也检查后台任务 | 以普通用户运行 `bash tests/hostrun.sh` |
 | Windows 独立模式的网卡绑定 | 在 Windows 上运行 `python -B tests/mihomo-native.py` |
 | Dockerfile 构建检查 | `docker build --check desktop` |
+| 管理后台后端，需要 JDK 25 和 Docker | 在 `scaffold-system` 运行 `./mvnw verify` |
+| 管理后台前端 | 在 `scaffold-vue` 运行 `npm ci`、`npm run test:unit` 和 `npm run build` |
 
 集成验收时使用独立测试实例。先验证未登录请求返回 HTTP 401、正确密码可以进入 KDE 桌面。再打开 Chrome 的 `chrome://sandbox`，检查实际沙箱状态。最后验证 `box-check` 和 `box-update` 的输出及退出码。测试账号和生产数据应分开。
 
@@ -439,7 +478,9 @@ Linux 和 Windows 脚本只管理默认实例。手动多开请使用独立的 C
 
 ### 第三方软件
 
-本仓库只包含 GoldCage 自己的脚本、配置和文档，不包含任何第三方程序。构建镜像或首次启动时，会从各自的官方来源下载并安装下列软件。它们各自遵循自己的许可证或服务条款，不受本项目许可证约束，也不因本项目而获得额外授权：
+`scaffold-system` 和 `scaffold-vue` 基于一个 MIT 许可的后台管理脚手架开发，原许可证保留在各自目录的 `LICENSE` 中，这部分代码按 MIT 许可使用。
+
+除此之外，本仓库只包含 GoldCage 自己的脚本、配置和文档，不包含任何第三方程序。构建镜像或首次启动时，会从各自的官方来源下载并安装下列软件。它们各自遵循自己的许可证或服务条款，不受本项目许可证约束，也不因本项目而获得额外授权：
 - LinuxServer.io 的 `webtop` 底座镜像，以及其中的 Selkies、KDE Plasma、Ubuntu 软件包；
 - `ghcr.io/sagernet/sing-box`；
 - Claude 桌面版、Claude Code（Anthropic）和 Claude in Chrome 插件；

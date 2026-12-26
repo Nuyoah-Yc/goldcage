@@ -1,0 +1,63 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createSseParser } from '../utils/sse.ts'
+import { desktopAddress, withLogin } from '../utils/address.ts'
+import { allowedActions, formatUptime, pushSample, readableLogs, sparkPath, STATUS } from '../utils/format.ts'
+
+test('sse parser joins chunks, skips heartbeats and keeps partial events', () => {
+  const feed = createSseParser()
+  assert.deepEqual(feed(':ping\n\nevent:snapshot\nda'), [])
+  assert.deepEqual(feed('ta:{"a":1}\n\nevent: snapshot\ndata: {"b"'), [{ event: 'snapshot', data: '{"a":1}' }])
+  assert.deepEqual(feed(':2}\r\n\r\n'), [{ event: 'snapshot', data: '{"b":2}' }])
+  assert.deepEqual(feed('data:x\ndata:y\n\n'), [{ event: 'message', data: 'x\ny' }])
+})
+
+test('desktop address follows where the console is opened from', () => {
+  const local = { httpPort: 3100, httpsPort: 3101, lanAccess: false }
+  assert.deepEqual(desktopAddress(local, 'localhost'), { url: 'http://127.0.0.1:3100/', reachable: true })
+  assert.equal(desktopAddress(local, '192.168.1.5').reachable, false)
+  assert.equal(desktopAddress({ ...local, lanAccess: true }, '192.168.1.5').url, 'https://192.168.1.5:3101/')
+  assert.equal(desktopAddress({ ...local, lanAccess: true, httpsPort: null }, '192.168.1.5').url, 'http://192.168.1.5:3100/')
+})
+
+test('login is embedded in the address without breaking special characters', () => {
+  assert.equal(withLogin('http://127.0.0.1:3100/', 'desktop', 'a~b_c.d-1'), 'http://desktop:a~b_c.d-1@127.0.0.1:3100/')
+})
+
+test('actions match the current status', () => {
+  assert.deepEqual(allowedActions('running'), { open: true, start: false, stop: true, restart: true, remove: true, archive: true })
+  assert.equal(allowedActions('starting').stop, true)
+  assert.equal(allowedActions('starting').start, false)
+  assert.equal(allowedActions('error').start, true)
+  assert.equal(allowedActions('removing').remove, false)
+  assert.equal(allowedActions('unknown').start, false)
+  assert.equal(allowedActions('backing_up').stop, true)
+  assert.deepEqual(allowedActions('restoring'), { open: false, start: false, stop: false, restart: false, remove: false, archive: false })
+  assert.equal(allowedActions('unknown').archive, false)
+  assert.equal(Object.keys(STATUS).length, 10)
+})
+
+test('uptime keeps two units', () => {
+  const now = Date.parse('2026-12-25T12:00:00Z')
+  assert.equal(formatUptime('2026-12-25T11:59:18Z', now), '42 秒')
+  assert.equal(formatUptime('2026-12-25T11:18:00Z', now), '42 分钟')
+  assert.equal(formatUptime('2026-12-25T08:48:00Z', now), '3 小时 12 分')
+  assert.equal(formatUptime('2026-12-23T07:00:00Z', now), '2 天 5 小时')
+  assert.equal(formatUptime(null, now), '')
+})
+
+test('logs lose engine timestamps and terminal colours', () => {
+  // 时间换成运行环境的本地时区，分秒不受时区影响
+  assert.match(readableLogs('2026-12-25T09:30:01.123456789Z \u001b[31mERROR\u001b[0m x\n[init] y'), /^\d\d:30:01  ERROR x\n\[init\] y$/)
+  assert.equal(readableLogs('2026-12-25T09:30:01.5Z a').slice(0, 2), String(new Date('2026-12-25T09:30:01Z').getHours()).padStart(2, '0'))
+})
+
+test('sparkline keeps a fixed window aligned to the right', () => {
+  let series: number[] = []
+  for (let i = 0; i < 70; i += 1) series = pushSample(series, i)
+  assert.equal(series.length, 60)
+  assert.equal(series[0], 10)
+  assert.equal(sparkPath([], 100).line, '')
+  assert.equal(sparkPath([0, 50], 100, 3).line, 'M50.00,100.00 L100.00,50.00')
+  assert.equal(sparkPath([500], 100, 3).line, 'M100.00,0.00')
+})

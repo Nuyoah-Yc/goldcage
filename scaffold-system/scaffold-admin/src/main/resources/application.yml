@@ -35,9 +35,14 @@ scaffold:
   security:
     # 业务追加的免登录地址，支持 /** 通配；健康检查、验证码、登录已内置放行
     anonymous-paths: []
+    # 填写后，首次启动会把管理员的默认密码换成随机密码并写入该文件；本地开发留空，沿用 admin123
+    initial-admin-password-file: ${INITIAL_ADMIN_PASSWORD_FILE:}
   file:
     # 上传文件的存储目录，相对路径以后端启动目录为准；允许的扩展名见 FileProperties
     dir: ${FILE_DIR:./uploads}
+  desktop:
+    # 桌面备份的存放目录，每份备份一个子目录；含登录状态，请放在只有自己能访问的位置
+    backup-dir: ${DESKTOP_BACKUP_DIR:./backups}
   jwt:
     secret: "${JWT_SECRET}"
     expires-seconds: 7200

@@ -13,6 +13,9 @@ import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
 import type { Dept } from '@/data'
 import { email, phone, required, validate } from '@/utils/validate'
+import { createLatest } from '@/utils/latest'
+import { runBatch } from '@/composables/batch'
+import { onQueryChange, queryText } from '@/composables/query'
 
 const route = useRoute()
 const router = useRouter()
@@ -27,6 +30,11 @@ const list = useListPage<UserRow, { keyword: string; status: string; deptId: num
   fetch: params => systemApi.users.list(params),
   exporter: params => systemApi.users.export(params),
   exportName: '用户列表.xlsx',
+})
+onQueryChange((query) => {
+  list.query.keyword = queryText(query.keyword)
+  boardKeyword.value = list.query.keyword
+  list.search()
 })
 
 const columns: Column[] = [
@@ -53,16 +61,19 @@ const boardKeyword = ref(list.query.keyword)
 const boardLoading = ref(false)
 const canEditStatus = hasPermission('system:user:edit')
 
+const latestBoard = createLatest()
 async function loadBoard() {
+  const isLatest = latestBoard()
   boardLoading.value = true
   try {
     const page = await systemApi.users.list({ keyword: boardKeyword.value || undefined, pageNum: 1, pageSize: BOARD_LIMIT })
+    if (!isLatest()) return
     boardRows.value = page.rows
     boardTotal.value = page.total
   } catch (error) {
-    toastError(error, '看板数据加载失败')
+    if (isLatest()) toastError(error, '看板数据加载失败')
   } finally {
-    boardLoading.value = false
+    if (isLatest()) boardLoading.value = false
   }
 }
 watch(view, (v) => { if (v === 'board') loadBoard() }, { immediate: true })
@@ -270,25 +281,15 @@ async function remove(row: UserRow) {
 }
 
 async function batchStatus(ids: (string | number)[], status: 0 | 1) {
-  try {
-    await Promise.all(ids.map(id => systemApi.users.updateStatus(Number(id), status)))
-    pushToast(`已${status ? '启用' : '停用'} ${ids.length} 个用户`)
-    await list.load()
-  } catch (error) {
-    toastError(error, '批量更新状态失败')
-  }
+  await runBatch(ids, id => systemApi.users.updateStatus(Number(id), status), status ? '启用' : '停用', '个用户')
+  await list.load()
 }
 
 async function batchRemove(ids: (string | number)[]) {
   const ok = await confirm({ title: '批量删除', message: `确认删除选中的 ${ids.length} 个用户吗？`, confirmText: '删除', danger: true })
   if (!ok) return
-  try {
-    await Promise.all(ids.map(id => systemApi.users.remove(Number(id))))
-    pushToast(`已删除 ${ids.length} 个用户`)
-    await list.load()
-  } catch (error) {
-    toastError(error, '批量删除失败')
-  }
+  await runBatch(ids, id => systemApi.users.remove(Number(id)), '删除', '个用户')
+  await list.load()
 }
 </script>
 

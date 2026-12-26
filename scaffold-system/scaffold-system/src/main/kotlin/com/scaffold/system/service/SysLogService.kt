@@ -20,7 +20,8 @@ class SysLogService(private val mapper: SysLogMapper) {
         return PageResult.of(rows, total, query)
     }
 
-    fun exportOperLogs(query: PageQuery, keyword: String?, result: Int?, range: DateRange): ByteArray = excelOf(
+    fun exportOperLogs(query: PageQuery, keyword: String?, result: Int?, range: DateRange): ByteArray = exportOf(
+        mapper.countOperLogs(keyword, result, range),
         "操作日志",
         listOf("模块", "类型", "请求方式", "请求地址", "请求参数", "操作人", "部门", "IP", "地点", "耗时", "结果", "操作时间", "异常信息"),
         mapper.selectOperLogs(keyword, result, range, query.orderBy(OPER_LOG_ORDER, OPER_LOG_SORTS), 0, EXPORT_LIMIT).map { row ->
@@ -60,7 +61,8 @@ class SysLogService(private val mapper: SysLogMapper) {
         return PageResult.of(rows, total, query)
     }
 
-    fun exportLoginLogs(query: PageQuery, keyword: String?, status: Int?, range: DateRange): ByteArray = excelOf(
+    fun exportLoginLogs(query: PageQuery, keyword: String?, status: Int?, range: DateRange): ByteArray = exportOf(
+        mapper.countLoginLogs(keyword, status, range),
         "登录日志",
         listOf("登录账号", "IP", "地点", "浏览器", "系统", "状态", "描述", "登录时间"),
         mapper.selectLoginLogs(keyword, status, range, query.orderBy(LOGIN_LOG_ORDER, LOGIN_LOG_SORTS), 0, EXPORT_LIMIT).map { row ->
@@ -87,6 +89,12 @@ class SysLogService(private val mapper: SysLogMapper) {
     @Transactional
     fun clearLoginLogs() {
         mapper.clearLoginLogs()
+    }
+
+    /** 日志常在导出留档后清空，悄悄少导出一部分会造成永久丢失，超过上限时直接说明。 */
+    private fun exportOf(total: Long, sheetName: String, headers: List<String>, rows: List<List<Any?>>): ByteArray {
+        if (total > EXPORT_LIMIT) throw BusinessException("符合条件的日志有 $total 条，单次最多导出 $EXPORT_LIMIT 条，请按时间分批导出")
+        return excelOf(sheetName, headers, rows)
     }
 
     companion object {

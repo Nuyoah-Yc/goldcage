@@ -47,6 +47,10 @@
         <fastexcel.version>0.20.4</fastexcel.version>
         <!-- fastexcel-reader 所需版本；不固定时会被测试依赖 Testcontainers 带来的 1.24 覆盖，连正式 jar 的 Excel 导入也会报错 -->
         <commons-compress.version>1.28.0</commons-compress.version>
+        <!-- commons-compress 1.28 所需版本；不固定时会被 docker-java 带来的 2.13 覆盖，Excel 导出会报错 -->
+        <commons-io.version>2.20.0</commons-io.version>
+        <!-- 与测试依赖 Testcontainers 1.21 使用的 docker-java 相同，两边混用时不会互相覆盖 -->
+        <docker-java.version>3.4.2</docker-java.version>
         <jjwt.version>0.12.6</jjwt.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
@@ -104,6 +108,22 @@
                 <groupId>org.apache.commons</groupId>
                 <artifactId>commons-compress</artifactId>
                 <version>${commons-compress.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>commons-io</groupId>
+                <artifactId>commons-io</artifactId>
+                <version>${commons-io.version}</version>
+            </dependency>
+            <!-- 远程桌面管理：调用 Docker Engine API，支持 Unix 套接字与 Windows 命名管道 -->
+            <dependency>
+                <groupId>com.github.docker-java</groupId>
+                <artifactId>docker-java-core</artifactId>
+                <version>${docker-java.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.docker-java</groupId>
+                <artifactId>docker-java-transport-zerodep</artifactId>
+                <version>${docker-java.version}</version>
             </dependency>
             <dependency>
                 <groupId>io.jsonwebtoken</groupId>

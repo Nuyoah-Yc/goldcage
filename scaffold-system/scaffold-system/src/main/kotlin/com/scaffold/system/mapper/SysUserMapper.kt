@@ -141,6 +141,12 @@ interface SysUserMapper {
     )
     fun selectUserProfileByUsername(@Param("username") username: String): Map<String, Any?>?
 
+    @Select("SELECT role_id FROM sys_user_role WHERE user_id = #{id}")
+    fun selectUserRoleIds(@Param("id") id: Long): List<Long>
+
+    @Select("SELECT dept_id FROM sys_user WHERE id = #{id}")
+    fun selectUserDeptId(@Param("id") id: Long): Long?
+
     /** 按 ID 取登录账号，含已删除用户，用于作废其会话。 */
     @Select("SELECT username FROM sys_user WHERE id = #{id}")
     fun selectUsername(@Param("id") id: Long): String?

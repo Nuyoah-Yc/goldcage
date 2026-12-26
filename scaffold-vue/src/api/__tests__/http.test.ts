@@ -67,3 +67,39 @@ test('an unauthorized download for the current session uses the same login-expir
     setUnauthorizedHandler(null)
   }
 })
+
+test('a locally expired session still reaches the login-expiry handler', async () => {
+  let redirects = 0
+  setUnauthorizedHandler(() => { redirects += 1 })
+  const client = createHttpClient({
+    tokenProvider: () => null,
+    fetcher: async (_url, init) => {
+      assert.equal((init?.headers as Record<string, string>).Authorization, undefined)
+      return new Response(JSON.stringify({ code: 401, message: '未认证或登录已过期' }), { status: 401 })
+    },
+  })
+  try {
+    await assert.rejects(client.get('/desktop/instances'), ApiError)
+    assert.equal(redirects, 1)
+  } finally {
+    setUnauthorizedHandler(null)
+  }
+})
+
+test('an html error page from the proxy becomes a readable error', async () => {
+  const client = createHttpClient({ tokenProvider: () => 't', fetcher: async () => new Response('<html>502 Bad Gateway</html>', { status: 502 }) })
+  await assert.rejects(client.get('/auth/routes'), (error: unknown) => error instanceof ApiError && error.status === 502 && error.message === '服务暂时不可用，请稍后重试')
+})
+
+test('open returns the unread response and keeps unified errors', async () => {
+  const signal = new AbortController().signal
+  let init: RequestInit | undefined
+  const ok = createHttpClient({ baseUrl: '/api', tokenProvider: () => 't', fetcher: async (_url, options) => { init = options; return new Response('data:1\n\n') } })
+  const response = await ok.open('/desktop/runtime/stream', signal)
+  assert.equal(await response.text(), 'data:1\n\n')
+  assert.equal(init?.signal, signal)
+  assert.equal((init?.headers as Record<string, string>).Accept, 'text/event-stream')
+
+  const denied = createHttpClient({ baseUrl: '/api', tokenProvider: () => 't', fetcher: async () => new Response(JSON.stringify({ code: 403, message: '没有访问权限', data: null }), { status: 403 }) })
+  await assert.rejects(() => denied.open('/x', signal), (error: unknown) => error instanceof ApiError && error.status === 403)
+})

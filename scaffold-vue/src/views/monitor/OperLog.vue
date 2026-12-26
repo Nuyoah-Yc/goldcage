@@ -6,7 +6,10 @@ import { ListPage, PermissionButton } from '@/components/business'
 import TrendChart from '@/components/charts/TrendChart.vue'
 import Swimlane from '@/components/charts/Swimlane.vue'
 import { systemApi, type OperLogStats, type OperTimeline, type StatsRange } from '@/api'
+import { runBatch } from '@/composables/batch'
 import { useListPage } from '@/composables/list'
+import { onQueryChange, queryText } from '@/composables/query'
+import { createLatest } from '@/utils/latest'
 import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
 import { revealCascade } from '@/composables/motion'
@@ -35,6 +38,10 @@ const list = useListPage<OperRow, { keyword: string; result: string; startDate: 
   fetch: params => systemApi.operLogs.list(params) as Promise<any>,
   exporter: params => systemApi.operLogs.export(params),
   exportName: '操作日志.xlsx',
+})
+onQueryChange((query) => {
+  list.query.keyword = queryText(query.keyword)
+  list.search()
 })
 
 const columns: Column[] = [
@@ -73,11 +80,14 @@ const timeline = ref<OperTimeline | null>(null)
 const series = computed(() => stats.value?.series ?? [])
 const tableAnchor = ref<HTMLElement | null>(null)
 
+const latestStats = createLatest()
 async function loadStats() {
+  const isLatest = latestStats()
   try {
-    stats.value = await systemApi.operLogs.stats(range.value)
+    const data = await systemApi.operLogs.stats(range.value)
+    if (isLatest()) stats.value = data
   } catch (error) {
-    toastError(error, '统计加载失败')
+    if (isLatest()) toastError(error, '统计加载失败')
   }
 }
 async function loadTimeline() {
@@ -106,14 +116,9 @@ function reloadAll() {
 async function batchRemove(ids: (string | number)[]) {
   const ok = await confirm({ title: '删除日志', message: `确认删除选中的 ${ids.length} 条操作日志吗？`, confirmText: '删除', danger: true })
   if (!ok) return
-  try {
-    await Promise.all(ids.map(id => systemApi.operLogs.remove(id)))
-    pushToast(`已删除 ${ids.length} 条日志`)
-    await list.load()
-    reloadAll()
-  } catch (error) {
-    toastError(error, '日志删除失败')
-  }
+  await runBatch(ids, id => systemApi.operLogs.remove(id), '删除', '条日志')
+  await list.load()
+  reloadAll()
 }
 
 async function clearAll() {

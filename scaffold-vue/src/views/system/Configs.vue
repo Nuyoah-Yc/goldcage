@@ -14,6 +14,7 @@ import { hasPermission } from '@/directives/permission'
 import { floatBarEnter, floatBarLeave, revealCascade, settlePop } from '@/composables/motion'
 import { displayConfigValue, inferConfigKind, splitConfigName } from '@/utils/configValue'
 import { fetchAllPages } from '@/utils/pages'
+import { onQueryChange, queryText } from '@/composables/query'
 
 interface ConfigRow { id: number; name: string; key: string; value: string; type: string; builtin: boolean; remark?: string; createTime: string }
 
@@ -25,6 +26,10 @@ const list = useListPage<ConfigRow, { keyword: string }>({
   fetch: params => systemApi.configs.list(params) as Promise<any>,
   exporter: params => systemApi.configs.export(params),
   exportName: '参数配置.xlsx',
+})
+onQueryChange((query) => {
+  list.query.keyword = queryText(query.keyword)
+  list.search()
 })
 
 const columns: Column[] = [

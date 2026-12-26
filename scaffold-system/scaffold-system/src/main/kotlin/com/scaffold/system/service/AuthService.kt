@@ -30,6 +30,7 @@ class AuthService(
     private val captchaService: CaptchaService,
     private val attemptLimiter: LoginAttemptLimiter,
     private val params: ParamReader,
+    private val initialAdminPassword: InitialAdminPassword,
 ) {
 
     private val absentUserHash: String by lazy { passwordEncoder.encode("absent-user") }
@@ -47,21 +48,16 @@ class AuthService(
         }
         val account = checkNotNull(request.username) { "登录账号由请求校验保证非空" }.trim()
         val maxFailures = params.int(MAX_FAILURES_KEY, DEFAULT_MAX_FAILURES)
-        val lockEnabled = maxFailures > 0
-        if (lockEnabled) {
-            attemptLimiter.lockedMinutes(account, maxFailures)?.let { minutes ->
-                recordLoginLog(account, LOGIN, 0, "账号已锁定")
-                throw BusinessException("登录失败次数过多，账号已锁定，请 $minutes 分钟后再试")
-            }
-        }
+        val remaining = if (maxFailures > 0) reserveAttempt(account, maxFailures) else null
         val user = authMapper.selectUserByUsername(account)
         // 账号不存在时也做一次同等耗时的比对，避免从响应时间判断账号是否存在
         val matched = passwordEncoder.matches(request.password, user?.password ?: absentUserHash)
         if (user == null || !matched) {
             recordLoginLog(account, LOGIN, 0, "账号或密码错误")
-            throw BusinessException(if (lockEnabled) failureMessage(account, maxFailures) else "账号或密码错误")
+            throw BusinessException(failureMessage(remaining))
         }
         if (user.status != 1) {
+            attemptLimiter.clear(account)
             recordLoginLog(account, LOGIN, 0, "账号已停用")
             throw BusinessException("账号已停用")
         }
@@ -118,21 +114,39 @@ class AuthService(
         if (passwordEncoder.matches(request.newPassword, user.password)) {
             throw BusinessException("新密码不能与旧密码一致")
         }
+        if (request.newPassword == InitialAdminPassword.DEFAULT_PASSWORD) {
+            throw BusinessException("这是公开的默认密码，请换一个")
+        }
+        requireEncodable(checkNotNull(request.newPassword) { "新密码由请求校验保证非空" })
         val updated = authMapper.updatePassword(user.id, user.username, passwordEncoder.encode(request.newPassword))
         if (updated == 0) {
             throw BusinessException("密码修改失败")
         }
         // 旧密码签发的会话全部作废（含当前会话），需用新密码重新登录
         user.username?.let { tokenStore.revokeAll(it) }
+        initialAdminPassword.forget(user.username)
     }
 
     private fun captchaEnabled(): Boolean = params.boolean(CAPTCHA_ENABLED_KEY, true)
 
-    /** 记一次失败并给出提示：说明还能试几次，用完则提示锁定时长。 */
-    private fun failureMessage(account: String, maxFailures: Int): String {
-        val lockMinutes = params.int(LOCK_MINUTES_KEY, DEFAULT_LOCK_MINUTES).coerceAtLeast(1)
-        val remaining = attemptLimiter.recordFailure(account, maxFailures, lockMinutes)
-        return if (remaining > 0) "账号或密码错误，还可尝试 $remaining 次" else "登录失败次数过多，账号已锁定，请 $lockMinutes 分钟后再试"
+    private fun lockMinutes(): Int = params.int(LOCK_MINUTES_KEY, DEFAULT_LOCK_MINUTES).coerceAtLeast(1)
+
+    /** 占用一次登录机会，返回失败后还能试几次；已锁定时直接拒绝，不再比对密码。 */
+    private fun reserveAttempt(account: String, maxFailures: Int): Int {
+        val lockedMinutes = attemptLimiter.lockedMinutes(account, maxFailures)
+        val remaining = if (lockedMinutes == null) attemptLimiter.reserveAttempt(account, maxFailures, lockMinutes()) else -1
+        if (remaining < 0) {
+            recordLoginLog(account, LOGIN, 0, "账号已锁定")
+            throw BusinessException("登录失败次数过多，账号已锁定，请 ${lockedMinutes ?: lockMinutes()} 分钟后再试")
+        }
+        return remaining
+    }
+
+    /** 说明还能试几次，用完则提示锁定时长；[remaining] 为 null 表示没有启用锁定。 */
+    private fun failureMessage(remaining: Int?): String = when {
+        remaining == null -> "账号或密码错误"
+        remaining > 0 -> "账号或密码错误，还可尝试 $remaining 次"
+        else -> "登录失败次数过多，账号已锁定，请 ${lockMinutes()} 分钟后再试"
     }
 
     private fun recordLoginLog(username: String?, eventType: String, status: Int, msg: String) {
