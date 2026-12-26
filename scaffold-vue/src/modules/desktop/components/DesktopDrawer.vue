@@ -10,14 +10,15 @@ import { desktopApi, type ContainerView, type DesktopConnection, type DesktopRow
 import type { UsageHistory } from '../runtime'
 import { openDesktop, operate } from '../actions'
 import { desktopAddress } from '../utils/address'
-import { allowedActions, formatGb, formatRate, formatUptime, readableLogs, STATUS, userNames } from '../utils/format'
+import { allowedActions, formatGb, formatRate, formatUptime, proxyText, readableLogs, STATUS, userNames } from '../utils/format'
 import DesktopBackups from './DesktopBackups.vue'
 import DesktopScreen from './DesktopScreen.vue'
+import DesktopSubscription from './DesktopSubscription.vue'
 import LiveTrace from './LiveTrace.vue'
 import StatusBadge from './StatusBadge.vue'
 
 const props = defineProps<{ row: DesktopRow | null; runtime: RuntimeView | null; history?: UsageHistory; now: number }>()
-const emit = defineEmits<{ (e: 'close'): void; (e: 'edit'): void }>()
+const emit = defineEmits<{ (e: 'close'): void; (e: 'edit'): void; (e: 'changed'): void }>()
 
 type Tab = 'state' | 'config' | 'backup' | 'log'
 const tab = ref<Tab>('state')
@@ -116,7 +117,11 @@ const STATE: Record<string, string> = { running: '运行中', exited: '已停止
 const describe = (item: ContainerView | null | undefined) =>
   (item ? [STATE[item.state] ?? item.state, item.health && item.state === 'running' && HEALTH[item.health]].filter(Boolean).join(' · ') : '未创建')
 
-const proxyText = (row: DesktopRow) => (row.proxyType === 'direct' ? '直连，不使用代理' : `${row.proxyType}://${row.proxyUsername ? `${row.proxyUsername}@` : ''}${row.proxyHost}:${row.proxyPort}`)
+const proxyDetail = (row: DesktopRow) => {
+  if (row.proxyType === 'direct') return '直连，不使用代理'
+  if (row.proxyType === 'subscription') return `${proxyText(row)}（${row.subscriptionHost}）`
+  return `${row.proxyType}://${row.proxyUsername ? `${row.proxyUsername}@` : ''}${proxyText(row)}`
+}
 const config = computed(() => {
   const row = shown.value
   if (!row) return []
@@ -127,7 +132,7 @@ const config = computed(() => {
     { label: '时区', value: row.timezone },
     { label: '内存 / CPU 上限', value: `${row.memoryMb / 1024} GB / ${row.cpuLimit ? `${row.cpuLimit} 核` : '不限制'}` },
     { label: '访问范围', value: row.lanAccess ? '局域网' : '仅本机' },
-    { label: '上网方式', value: proxyText(row) },
+    { label: '上网方式', value: proxyDetail(row) },
     { label: '访问宿主机', value: row.hostAccess ? '允许' : '已隔离' },
     { label: '显示缩放', value: `${row.scale} 倍` },
     { label: '设备转发', value: [row.microphone && '麦克风', row.webcam && '摄像头'].filter(Boolean).join('、') || '关闭' },
@@ -166,11 +171,14 @@ const config = computed(() => {
           <LiveTrace label="网络" :value="`↓ ${formatRate(usage.rxRate)}  ↑ ${formatRate(usage.txRate)}`" :values="history?.rx ?? []" :secondary="history?.tx ?? []" />
         </div>
 
+        <DesktopSubscription v-if="status === 'running' && runtime?.proxy && shown.proxyType === 'subscription'" :key="shown.id" :row="shown" @changed="emit('changed')" />
+
         <div class="kv-grid">
           <div class="kv"><div class="kv-label">桌面容器</div><div class="kv-value">{{ describe(runtime?.desktop) }}</div></div>
           <div class="kv"><div class="kv-label">网关容器</div><div class="kv-value">{{ describe(runtime?.gateway) }}</div></div>
+          <div v-if="runtime?.proxy" class="kv"><div class="kv-label">订阅代理容器</div><div class="kv-value">{{ describe(runtime.proxy) }}</div></div>
           <div class="kv"><div class="kv-label">已运行</div><div class="kv-value tnum">{{ formatUptime(runtime?.startedAt ?? null, now) || '—' }}</div></div>
-          <div class="kv">
+          <div :class="['kv', runtime?.proxy && 'span-2']">
             <div class="kv-label">桌面上网</div>
             <div class="kv-value desk-inline">
               <span v-if="network" :class="network.online ? 'is-good' : 'is-bad'">{{ network.online ? `正常 · ${network.latencyMs} ms` : '无法上网' }}</span>

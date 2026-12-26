@@ -17,11 +17,13 @@ import java.math.BigDecimal
  * @property allowedOrigins 允许的网页来源，多个用英文逗号分隔；空表示只接受同一地址打开的网页
  * @property loginUser 桌面网页登录账号
  * @property loginPassword 桌面网页登录密码；新增时留空自动生成，修改时留空表示不变
- * @property proxyType 上游代理类型：socks5、http、direct
+ * @property proxyType 上网方式：socks5、http、subscription、direct
  * @property proxyHost 上游代理地址
  * @property proxyPort 上游代理端口
  * @property proxyUsername 上游代理账号
  * @property proxyPassword 上游代理密码；修改时不传表示不变，空字符串表示清空
+ * @property subscriptionUrl 订阅链接；修改时留空表示不变，换了链接而没有同时传 [proxyNode] 时改回自动选择
+ * @property proxyNode 使用订阅里的哪个节点，空字符串表示自动选择
  * @property hostAccess 是否允许桌面访问宿主机与局域网
  * @property microphone 是否按需转发麦克风
  * @property webcam 是否按需转发摄像头
@@ -47,6 +49,8 @@ data class DesktopWriteRequest(
     val proxyPort: Int? = null,
     val proxyUsername: String? = null,
     val proxyPassword: String? = null,
+    val subscriptionUrl: String? = null,
+    val proxyNode: String? = null,
     val hostAccess: Boolean? = null,
     val microphone: Boolean? = null,
     val webcam: Boolean? = null,
@@ -54,6 +58,9 @@ data class DesktopWriteRequest(
     val retained: Long? = null,
     val start: Boolean? = null,
 )
+
+/** 保存之前先读取订阅：[url] 为新填写的链接；留空时使用桌面 [id] 已保存的。 */
+data class SubscriptionPreviewRequest(val url: String? = null, val id: Long? = null)
 
 /** 接入由 Compose 创建的已有桌面：[project] 为 Compose 项目名，[name] 为接入后的桌面名称。 */
 data class DesktopAdoptRequest(val project: String? = null, val name: String? = null)

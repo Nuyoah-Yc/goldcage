@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createSseParser } from '../utils/sse.ts'
 import { desktopAddress, withLogin } from '../utils/address.ts'
-import { allowedActions, formatUptime, myActions, pushSample, readableLogs, sparkPath, STATUS } from '../utils/format.ts'
+import { allowedActions, formatUptime, myActions, nodeOptions, proxyText, pushSample, readableLogs, sparkPath, STATUS, subscriptionFacts } from '../utils/format.ts'
 
 test('sse parser joins chunks, skips heartbeats and keeps partial events', () => {
   const feed = createSseParser()
@@ -46,6 +46,44 @@ test('people who only use a desktop cannot stop a backup', () => {
   assert.deepEqual(myActions('backing_up'), { open: false, start: false, stop: false, restart: false })
   assert.equal(myActions('starting').stop, true)
   assert.equal(myActions('stopped').start, true)
+})
+
+test('nodes are listed from fastest to unreachable, automatic first', () => {
+  const nodes = [
+    { name: '断开', type: 'Vless', delayMs: null, tested: true },
+    { name: '没测', type: 'Vless', delayMs: null, tested: false },
+    { name: '慢', type: 'Trojan', delayMs: 300, tested: true },
+    { name: '快', type: 'Hysteria2', delayMs: 40, tested: true },
+  ]
+  assert.deepEqual(nodeOptions(nodes, '').map(item => [item.value, item.hint]), [
+    ['', undefined], ['快', 'Hysteria2 · 40 ms'], ['慢', 'Trojan · 300 ms'], ['没测', 'Vless · 未测速'], ['断开', 'Vless · 连不上'],
+  ])
+  // 选定的节点已经不在订阅里，或还没有读取节点时，也要看得到选的是哪个
+  assert.deepEqual(nodeOptions(nodes, '旧的')[1], { label: '旧的', value: '旧的', hint: '不在订阅里' })
+  assert.deepEqual(nodeOptions([], '旧的').map(item => [item.value, item.hint]), [['', undefined], ['旧的', undefined]])
+})
+
+test('subscription facts leave out what the provider does not tell', () => {
+  const now = Date.parse('2026-12-26T00:00:00Z')
+  const empty = { nodes: [], current: null, updatedAt: null, usedBytes: null, totalBytes: null, expiresAt: null, problem: null }
+  assert.deepEqual(subscriptionFacts(empty, now), [{ label: '节点', value: '0 个可用 / 共 0 个' }])
+
+  const nodes = [{ name: 'a', type: 'Vless', delayMs: 40, tested: true }, { name: 'b', type: 'Vless', delayMs: null, tested: true }]
+  const full = { ...empty, nodes, usedBytes: 1024 ** 3, totalBytes: 100 * 1024 ** 3, expiresAt: '2027-01-05T00:00:00Z', updatedAt: '2026-12-26T00:00:00Z' }
+  const facts = Object.fromEntries(subscriptionFacts(full, now).map(item => [item.label, item.value]))
+  assert.equal(facts['节点'], '1 个可用 / 共 2 个')
+  assert.match(facts['流量'], /^已用 1(\.0+)? GB \/ 100(\.0+)? GB$/)
+  assert.match(facts['到期'], /^2027-01-0\d（还有 10 天）$/)
+  assert.match(facts['更新'], /^2026-12-2\d \d\d:\d\d$/)
+  assert.match(subscriptionFacts({ ...full, expiresAt: '2026-12-25T00:00:00Z' }, now)[2].value, /已到期/)
+})
+
+test('how a desktop goes online fits in one line', () => {
+  const row = { proxyType: 'socks5' as const, proxyHost: 'host.docker.internal', proxyPort: 7890, proxyNode: null }
+  assert.equal(proxyText(row), 'host.docker.internal:7890')
+  assert.equal(proxyText({ ...row, proxyType: 'direct' }), '直连')
+  assert.equal(proxyText({ ...row, proxyType: 'subscription' }), '订阅 · 自动选择')
+  assert.equal(proxyText({ ...row, proxyType: 'subscription', proxyNode: '香港 01' }), '订阅 · 香港 01')
 })
 
 test('uptime keeps two units', () => {

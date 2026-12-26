@@ -4,7 +4,30 @@ import type { DesktopEndpoint } from './utils/address'
 /** 桌面的整体状态，与后端 DesktopStatus 一致 */
 export type DesktopStatus = 'not_created' | 'starting' | 'running' | 'stopping' | 'stopped' | 'error' | 'removing' | 'backing_up' | 'restoring' | 'unknown'
 
-export type ProxyType = 'socks5' | 'http' | 'direct'
+/** 上网方式；socks5 和 http 在页面上合称「上游代理」 */
+export type ProxyType = 'socks5' | 'http' | 'subscription' | 'direct'
+
+/** 订阅里的节点；tested 为 true 而没有延迟表示连不上 */
+export interface ProxyNode {
+  name: string
+  /** 协议，如 Vless、Hysteria2 */
+  type: string
+  delayMs: number | null
+  tested: boolean
+}
+
+export interface SubscriptionView {
+  nodes: ProxyNode[]
+  /** 正在使用的节点；自动选择时为选中的那个 */
+  current: string | null
+  updatedAt: string | null
+  /** 流量和到期时间，机场没有提供时为空 */
+  usedBytes: number | null
+  totalBytes: number | null
+  expiresAt: string | null
+  /** 需要处理的问题 */
+  problem: string | null
+}
 
 export interface ContainerView {
   name: string
@@ -44,6 +67,8 @@ export interface RuntimeView {
   endpoint: DesktopEndpoint | null
   gateway: ContainerView | null
   desktop: ContainerView | null
+  /** 订阅代理；用其他方式上网时为空 */
+  proxy: ContainerView | null
   usage: UsageView | null
 }
 
@@ -93,6 +118,10 @@ export interface DesktopRow {
   proxyPort: number | null
   proxyUsername: string | null
   proxyPasswordSet: boolean
+  /** 订阅链接的域名；完整链接相当于密码，后端不返回 */
+  subscriptionHost: string | null
+  /** 选定的节点，为空表示自动选择 */
+  proxyNode: string | null
   /** 是否允许桌面访问宿主机与局域网 */
   hostAccess: boolean
   microphone: boolean
@@ -130,6 +159,10 @@ export interface DesktopWriteRequest {
   proxyPort?: number
   proxyUsername?: string
   proxyPassword?: string
+  /** 修改时不传表示不变 */
+  subscriptionUrl?: string
+  /** 空字符串表示自动选择；桌面在运行时立即切换，不用重启 */
+  proxyNode?: string
   hostAccess?: boolean
   microphone?: boolean
   webcam?: boolean
@@ -238,6 +271,12 @@ export const desktopApi = {
   removeWith: (id: number, scope: RemoveScope) => httpClient.delete<void>(`${BASE}/${id}?scope=${scope}`),
   connection: (id: number) => httpClient.post<DesktopConnection>(`${BASE}/${id}/connection`),
   checkNetwork: (id: number) => httpClient.post<NetworkCheck>(`${BASE}/${id}/network-check`),
+  /** 保存之前读取节点并测速，要等十几秒；不填链接时用桌面已保存的 */
+  previewSubscription: (body: { url?: string; id?: number }) => httpClient.post<SubscriptionView>('/desktop/subscription/preview', body),
+  /** 桌面没有在运行，或没有使用订阅时为空 */
+  subscription: (id: number) => httpClient.get<SubscriptionView | null>(`${BASE}/${id}/subscription`),
+  testNodes: (id: number) => httpClient.post<SubscriptionView>(`${BASE}/${id}/subscription/test`),
+  refreshSubscription: (id: number) => httpClient.post<SubscriptionView>(`${BASE}/${id}/subscription/refresh`),
   logs: (id: number, target: 'desktop' | 'gateway', tail = 300) => httpClient.get<string>(`${BASE}/${id}/logs`, { target, tail }),
   screen: (id: number) => httpClient.download(`${BASE}/${id}/screen`),
   stream: (signal: AbortSignal) => httpClient.open('/desktop/runtime/stream', signal),

@@ -39,6 +39,7 @@ class DesktopOperator(
     private val monitor: DesktopMonitor,
     private val entry: DesktopEntry,
     private val backups: DesktopBackups,
+    private val subscriptions: DesktopSubscriptions,
     @Value("\${scaffold.desktop.poll-interval:1s}") private val pollInterval: Duration,
     @Value("\${scaffold.desktop.recover-delay:20s}") private val recoverDelay: Duration,
     @Value("\${scaffold.desktop.recover-interval:30s}") private val recoverInterval: Duration,
@@ -61,6 +62,7 @@ class DesktopOperator(
         containers.desktop?.let { engine.stop(it.id, STOP_TIMEOUT) }
         monitor.step(operation, "正在停止网关")
         containers.gateway?.let { engine.stop(it.id, STOP_TIMEOUT) }
+        containers.proxy?.let { engine.stop(it.id, STOP_TIMEOUT) }
     }
 
     fun remove(instance: DesktopInstance, scope: RemoveScope, operatorName: String) = submit(instance, OperationKind.REMOVE) { operation ->
@@ -181,10 +183,15 @@ class DesktopOperator(
             progress(operation, "正在拉取网关镜像")
             engine.pull(gatewayImage) { percent -> progress(operation, "正在拉取网关镜像 $percent%") }
         }
+        val proxyImage = monitor.proxyImage()
+        if (instance.subscribed && engine.imageId(proxyImage) == null) {
+            progress(operation, "正在拉取订阅代理镜像")
+            engine.pull(proxyImage) { percent -> progress(operation, "正在拉取订阅代理镜像 $percent%") }
+        }
 
-        val hash = specs.fingerprint(instance, desktopImage, gatewayImage)
+        val hash = specs.fingerprint(instance, desktopImage, gatewayImage, proxyImage)
         var containers = monitor.containersOf(instance)
-        val reusable = containers.complete && instance.appliedHash == hash && containers.desktop?.imageId == localImage.id
+        val reusable = containers.complete && instance.subscribed == (containers.proxy != null) && instance.appliedHash == hash && containers.desktop?.imageId == localImage.id
         if (!reusable) {
             if (containers.all.isNotEmpty()) {
                 progress(operation, "正在按新配置重建容器")
@@ -196,7 +203,7 @@ class DesktopOperator(
                 backups.merge(instance, desktopImage)
                 mapper.clearImports(id)
             }
-            create(operation, instance, desktopImage, gatewayImage)
+            create(operation, instance, desktopImage, gatewayImage, proxyImage)
             mapper.updateApplied(id, hash)
             containers = monitor.containersOf(instance)
         }
@@ -211,9 +218,16 @@ class DesktopOperator(
             engine.stop(desktop.id, STOP_TIMEOUT)
         }
         if (restart && gateway.running) engine.stop(gateway.id, STOP_TIMEOUT)
+        containers.proxy?.let { startProxy(operation, instance, it, restart) }
         progress(operation, "正在启动网关")
-        engine.start(gateway.id)
-        await(operation, gateway.id, instance, "网关", GATEWAY_TIMEOUT) { "正在等待网关就绪" }
+        try {
+            engine.start(gateway.id)
+            await(operation, gateway.id, instance, "网关", GATEWAY_TIMEOUT) { "正在等待网关就绪" }
+        } catch (ex: EngineException) {
+            // 网关没起来时桌面显示为已停止，不能留着代理在后台运行
+            containers.proxy?.let { runCatching { engine.stop(it.id, STOP_TIMEOUT) } }
+            throw ex
+        }
 
         progress(operation, "正在启动桌面")
         engine.start(desktop.id)
@@ -223,16 +237,33 @@ class DesktopOperator(
         monitor.warn(id, proxyWarning(instance, monitor.containersOf(instance)))
     }
 
-    private fun create(operation: DesktopOperation, instance: DesktopInstance, desktopImage: String, gatewayImage: String) {
+    private fun startProxy(operation: DesktopOperation, instance: DesktopInstance, proxy: ContainerSnapshot, restart: Boolean) {
+        if (restart && proxy.running) engine.stop(proxy.id, STOP_TIMEOUT)
+        progress(operation, "正在启动订阅代理")
+        engine.start(proxy.id)
+        await(operation, proxy.id, instance, "订阅代理", GATEWAY_TIMEOUT) { "正在等待订阅代理就绪" }
+        try {
+            // 订阅暂时下载不了也照常启动，桌面里的文件和程序仍然能用；最后的网络检测会说明原因
+            subscriptions.awaitNodes(proxy.id, SUBSCRIPTION_TIMEOUT) { progress(operation, "正在下载订阅") }
+            // 等待期间可能又换过节点
+            subscriptions.select(proxy.id, mapper.selectById(instance.id)?.proxyNode)
+        } catch (ex: EngineException) {
+            log.info("「{}」没能选定节点：{}", instance.instanceName, ex.message)
+        }
+    }
+
+    private fun create(operation: DesktopOperation, instance: DesktopInstance, desktopImage: String, gatewayImage: String, proxyImage: String) {
         progress(operation, "正在创建网关")
         engine.ensureNetwork(specs.networkName(instance), specs.labels(instance, ROLE_GATEWAY))
-        val gatewayId = engine.create(specs.gateway(instance, gatewayImage))
+        val created = mutableListOf<String>()
         try {
+            if (instance.subscribed) created += engine.create(specs.proxy(instance, proxyImage))
+            val gatewayId = engine.create(specs.gateway(instance, gatewayImage)).also(created::add)
             progress(operation, "正在创建桌面")
             engine.create(specs.desktop(instance, desktopImage, gatewayId, engine.directoryExists(desktopImage, DMI_DIRECTORY)))
         } catch (ex: RuntimeException) {
             // 只剩网关的半成品会被显示成异常，创建失败时一并清理
-            runCatching { engine.remove(gatewayId) }
+            created.forEach { runCatching { engine.remove(it) } }
             throw ex
         }
     }
@@ -309,13 +340,36 @@ class DesktopOperator(
             NetworkCheck(false, null, null)
         }
         if (result.online) return null
-        val upstream = if (instance.proxyType == ProxyType.DIRECT) "" else "，请检查上游代理 ${instance.proxyHost}:${instance.proxyPort}"
-        return "桌面暂时无法上网$upstream"
+        val reason = when {
+            instance.proxyType == ProxyType.DIRECT -> ""
+            instance.subscribed -> "，" + (subscriptionProblem(instance, containers) ?: "请在桌面详情里换一个节点")
+            else -> "，请检查上游代理 ${instance.proxyHost}:${instance.proxyPort}"
+        }
+        return "桌面暂时无法上网$reason"
+    }
+
+    private fun subscriptionProblem(instance: DesktopInstance, containers: DesktopContainers): String? = try {
+        containers.proxy?.takeIf { it.running }?.let { subscriptions.read(it.id, instance.proxyNode).problem }
+    } catch (ex: EngineException) {
+        log.info("没能读取「{}」的订阅状态：{}", instance.instanceName, ex.message)
+        null
     }
 
     /** 重新检测能否上网并更新页面上的提醒；返回提醒内容，能上网时为 null。 */
     fun refreshNetwork(instance: DesktopInstance): String? =
         proxyWarning(instance, monitor.containersOf(instance)).also { monitor.warn(instance.id, it) }
+
+    /** 换了节点或更新了订阅后，在后台重新检测，页面上的提醒不会停留在之前的结果。 */
+    fun recheckNetwork(instance: DesktopInstance) {
+        threads.execute {
+            try {
+                refreshNetwork(instance)
+                monitor.touch()
+            } catch (ex: EngineException) {
+                log.info("「{}」的网络检测没有完成：{}", instance.instanceName, ex.message)
+            }
+        }
+    }
 
     /** 从桌面内访问一个固定的公网地址，检验网关、上游代理和 DNS 整条链路。 */
     fun checkNetwork(containers: DesktopContainers): NetworkCheck {
@@ -414,6 +468,7 @@ class DesktopOperator(
         private val INTERRUPTIBLE = setOf(OperationKind.START, OperationKind.RESTART, OperationKind.BACKUP)
         private val STOP_TIMEOUT: Duration = Duration.ofSeconds(10)
         private val GATEWAY_TIMEOUT: Duration = Duration.ofMinutes(1)
+        private val SUBSCRIPTION_TIMEOUT: Duration = Duration.ofSeconds(20)
         private val DESKTOP_TIMEOUT: Duration = Duration.ofMinutes(12)
         private val LOGIN_TIMEOUT: Duration = Duration.ofSeconds(45)
         private const val MAX_ERROR = 1000

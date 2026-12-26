@@ -23,6 +23,8 @@ import com.scaffold.modules.desktop.domain.ProxyType
 import com.scaffold.modules.desktop.domain.RemoveScope
 import com.scaffold.modules.desktop.domain.RuntimeSnapshot
 import com.scaffold.modules.desktop.domain.RuntimeView
+import com.scaffold.modules.desktop.domain.SubscriptionPreviewRequest
+import com.scaffold.modules.desktop.domain.SubscriptionView
 import com.scaffold.modules.desktop.engine.ContainerEngine
 import com.scaffold.modules.desktop.engine.EngineException
 import com.scaffold.modules.desktop.engine.decodeXwd
@@ -30,6 +32,7 @@ import com.scaffold.modules.desktop.engine.isVolumeName
 import com.scaffold.modules.desktop.engine.thumbnail
 import com.scaffold.modules.desktop.mapper.DesktopMapper
 import org.slf4j.LoggerFactory
+import org.springframework.security.access.AccessDeniedException
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
@@ -55,6 +58,7 @@ class DesktopService(
     private val entry: DesktopEntry,
     private val operator: DesktopOperator,
     private val backups: DesktopBackups,
+    private val subscriptions: DesktopSubscriptions,
     private val params: ParamReader,
     private val passwordEncoder: PasswordEncoder,
     private val permissions: PermissionResolver,
@@ -96,13 +100,17 @@ class DesktopService(
         val users = usersOf(rows)
         return excelOf(
             "远程桌面",
-            listOf("桌面名称", "状态", "使用人", "主机名", "访问范围", "时区", "内存上限（MB）", "上游代理", "数据卷", "创建人", "创建时间", "备注"),
+            listOf("桌面名称", "状态", "使用人", "主机名", "访问范围", "时区", "内存上限（MB）", "上网方式", "数据卷", "创建人", "创建时间", "备注"),
             rows.map { row ->
                 listOf(
                     row["name"], (runtime[numberAsLong(row["id"])]?.status ?: DesktopStatus.UNKNOWN).text,
                     users[numberAsLong(row["id"])].orEmpty().joinToString("、") { it.nickname ?: it.username }, row["hostname"],
                     if (row["lanAccess"] == true) "局域网" else "仅本机", row["timezone"], row["memoryMb"],
-                    if (row["proxyType"] == ProxyType.DIRECT) "直连" else "${row["proxyType"]}://${row["proxyHost"]}:${row["proxyPort"]}",
+                    when (row["proxyType"]) {
+                        ProxyType.DIRECT -> "直连"
+                        ProxyType.SUBSCRIPTION -> "订阅 ${row["subscriptionHost"]} · ${row["proxyNode"] ?: "自动选择"}"
+                        else -> "${row["proxyType"]}://${row["proxyHost"]}:${row["proxyPort"]}"
+                    },
                     row["dataVolume"], row["createBy"], row["createTime"], row["remark"],
                 )
             },
@@ -191,6 +199,7 @@ class DesktopService(
     @DataScope
     fun update(id: Long, request: DesktopWriteRequest): Boolean {
         val row = requireVisible(id)
+        val (url, node) = row.subscriptionUrl to row.proxyNode
         val before = mapper.selectUserIds(id).toSet()
         val users = request.userIds?.toSet() ?: before
         requireAssignable(before, users)
@@ -203,7 +212,24 @@ class DesktopService(
         (before - users).forEach { mapper.deleteUser(id, it) }
         (users - before).forEach { mapper.insertUser(id, it, currentUsername()) }
         monitor.touch()
-        return row.appliedHash != monitor.fingerprint(row)
+        val restartRequired = row.appliedHash != monitor.fingerprint(row)
+        // 换了订阅要重启才生效，在那之前不去动正在使用的节点
+        if (row.subscribed && row.subscriptionUrl == url && row.proxyNode != node) switchNode(row, restartRequired)
+        return restartRequired
+    }
+
+    /** 换节点立即生效，不用重启桌面。桌面没有在运行时什么也不做，启动时会按配置选定。 */
+    private fun switchNode(row: DesktopInstance, restartRequired: Boolean) {
+        val problem = try {
+            val proxy = monitor.containersOf(row).proxy?.takeIf { it.running } ?: return
+            if (subscriptions.select(proxy.id, row.proxyNode)) return operator.recheckNetwork(row)
+            // 之前换过订阅但还没有重启时，代理用的仍是原来的订阅，里面没有新节点是正常的
+            if (restartRequired) return
+            "节点「${row.proxyNode}」不在订阅里，请更新订阅后重新选择"
+        } catch (ex: EngineException) {
+            ex.message
+        }
+        throw BusinessException("配置已保存，但没能切换节点：$problem")
     }
 
     private fun mayAssign(): Boolean = permissions.hasPermission(currentUsername(), PERMISSION_ASSIGN)
@@ -235,6 +261,40 @@ class DesktopService(
         }
         operator.remove(instance, scope, currentUsername())
     }
+
+    // ── 订阅 ──
+
+    /** 新增或修改桌面时，保存之前先读取节点。没有填写新链接时使用已保存的，页面拿不到原来的链接。 */
+    @DataScope
+    fun previewSubscription(request: SubscriptionPreviewRequest): SubscriptionView {
+        val permission = if (request.id == null) PERMISSION_ADD else PERMISSION_EDIT
+        if (!permissions.hasPermission(currentUsername(), permission)) throw AccessDeniedException("没有访问权限")
+        val saved = request.id?.let { requireVisible(it).subscriptionUrl }
+        val url = DesktopRules.requireSubscriptionUrl(trimToNull(request.url) ?: saved)
+        return engineCall { subscriptions.preview(url) }
+    }
+
+    /** 正在使用的订阅和各节点的延迟；桌面没有在运行，或没有使用订阅时为空。 */
+    @DataScope
+    fun subscription(id: Long): SubscriptionView? {
+        val instance = requireVisible(id)
+        return engineCall { runningProxy(instance)?.let { subscriptions.read(it, instance.proxyNode) } }
+    }
+
+    @DataScope
+    fun testNodes(id: Long): SubscriptionView = withProxy(id) { proxy, instance -> subscriptions.test(proxy, instance.proxyNode) }
+
+    @DataScope
+    fun refreshSubscription(id: Long): SubscriptionView = withProxy(id) { proxy, instance ->
+        subscriptions.refresh(proxy, instance.proxyNode).also { operator.recheckNetwork(instance) }
+    }
+
+    private fun withProxy(id: Long, action: (String, DesktopInstance) -> SubscriptionView): SubscriptionView {
+        val instance = requireVisible(id)
+        return engineCall { action(runningProxy(instance) ?: throw EngineException("桌面没有在运行，或没有使用订阅"), instance) }
+    }
+
+    private fun runningProxy(instance: DesktopInstance): String? = monitor.containersOf(instance).proxy?.takeIf { it.healthy }?.id
 
     // ── 备份与恢复 ──
 
@@ -372,6 +432,8 @@ class DesktopService(
     companion object {
         private val log = LoggerFactory.getLogger(DesktopService::class.java)
         private const val PERMISSION_ASSIGN = "desktop:instance:assign"
+        private const val PERMISSION_ADD = "desktop:instance:add"
+        private const val PERMISSION_EDIT = "desktop:instance:edit"
         private const val SCREEN_WIDTH = 720
         private val SCREEN_TTL: Duration = Duration.ofSeconds(3)
         private val SCREEN_KEEP: Duration = Duration.ofMinutes(1)

@@ -43,6 +43,18 @@ class DesktopRuntimeTest {
     }
 
     @Test
+    fun brokenSubscriptionProxyIsReported() {
+        val up = container("running", "healthy")
+        fun reason(proxy: ContainerSnapshot) = resolveStatus(DesktopContainers(up, up, proxy)).let { it.status to it.reason?.substringBefore('，') }
+
+        assertThat(reason(up)).isEqualTo(DesktopStatus.RUNNING to null)
+        assertThat(reason(container("exited"))).isEqualTo(DesktopStatus.ERROR to "订阅代理已停止")
+        assertThat(reason(container("running", "unhealthy"))).isEqualTo(DesktopStatus.ERROR to "订阅代理没有响应")
+        // 先停桌面再停代理，停止过程中不算异常
+        assertThat(resolveStatus(DesktopContainers(container("exited"), container("exited"), up)).status).isEqualTo(DesktopStatus.STOPPED)
+    }
+
+    @Test
     fun restartedGatewayLeavesTheDesktopOffline() {
         val result = resolveStatus(DesktopContainers(container("running", "healthy", t0.plusSeconds(60)), container("running", "healthy", t0)))
 

@@ -41,7 +41,7 @@ interface DesktopMapper {
         @Param("scope") scope: DataScopeCriteria,
     ): Long
 
-    /** 列表与详情字段；不含任何密码，只标明是否已设置。 */
+    /** 列表与详情字段；不含任何密码，只标明是否已设置；订阅链接只给出域名，用来认出是哪一个。 */
     @Select(
         """
         <script>
@@ -50,6 +50,7 @@ interface DesktopMapper {
                t.lan_access AS "lanAccess", t.allowed_origins AS "allowedOrigins",
                t.login_user AS "loginUser", t.proxy_type AS "proxyType", t.proxy_host AS "proxyHost", t.proxy_port AS "proxyPort",
                t.proxy_username AS "proxyUsername", (COALESCE(t.proxy_password, '') != '') AS "proxyPasswordSet",
+               substring(t.subscription_url from '^https://([^/?#]+)') AS "subscriptionHost", t.proxy_node AS "proxyNode",
                t.host_access AS "hostAccess", t.microphone, t.webcam,
                t.data_volume AS "dataVolume", t.import_sources AS "importSources",
                t.compose_project AS "composeProject", t.create_by AS "createBy",
@@ -87,7 +88,7 @@ interface DesktopMapper {
         INSERT INTO desktop_instance (
             instance_key, instance_name, remark, hostname, timezone, page_title, scale, memory_mb, cpu_limit,
             lan_access, allowed_origins, login_user, login_password, keyring_password,
-            proxy_type, proxy_host, proxy_port, proxy_username, proxy_password, host_access, microphone, webcam,
+            proxy_type, proxy_host, proxy_port, proxy_username, proxy_password, subscription_url, proxy_node, host_access, microphone, webcam,
             data_volume, import_sources,
             compose_project, applied_hash, desired_running, create_by, update_by)
         VALUES (
@@ -95,7 +96,7 @@ interface DesktopMapper {
             #{row.scale}, #{row.memoryMb}, #{row.cpuLimit},
             #{row.lanAccess}, #{row.allowedOrigins}, #{row.loginUser}, #{row.loginPassword},
             #{row.keyringPassword}, #{row.proxyType}, #{row.proxyHost}, #{row.proxyPort}, #{row.proxyUsername}, #{row.proxyPassword},
-            #{row.hostAccess}, #{row.microphone}, #{row.webcam},
+            #{row.subscriptionUrl}, #{row.proxyNode}, #{row.hostAccess}, #{row.microphone}, #{row.webcam},
             #{row.dataVolume}, #{row.importSources},
             #{row.composeProject}, #{row.appliedHash}, #{row.desiredRunning}, #{operator}, #{operator})
         """
@@ -112,7 +113,8 @@ interface DesktopMapper {
             cpu_limit = #{row.cpuLimit}, lan_access = #{row.lanAccess},
             allowed_origins = #{row.allowedOrigins}, login_user = #{row.loginUser}, login_password = #{row.loginPassword},
             proxy_type = #{row.proxyType}, proxy_host = #{row.proxyHost}, proxy_port = #{row.proxyPort},
-            proxy_username = #{row.proxyUsername}, proxy_password = #{row.proxyPassword}, host_access = #{row.hostAccess},
+            proxy_username = #{row.proxyUsername}, proxy_password = #{row.proxyPassword},
+            subscription_url = #{row.subscriptionUrl}, proxy_node = #{row.proxyNode}, host_access = #{row.hostAccess},
             microphone = #{row.microphone}, webcam = #{row.webcam}, update_by = #{operator}
         WHERE id = #{row.id} AND deleted = 0
         """
