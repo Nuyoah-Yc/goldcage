@@ -47,7 +47,10 @@ const usage = computed(() => props.runtime?.usage ?? null)
 /* ── 登录信息：点击后才向后端获取 ── */
 const connection = ref<DesktopConnection | null>(null)
 const revealed = ref(false)
-const address = computed(() => (shown.value ? desktopAddress(shown.value, window.location.hostname) : null))
+const address = computed(() => {
+  const endpoint = props.runtime?.endpoint ?? connection.value?.endpoint
+  return endpoint ? desktopAddress(endpoint, window.location.hostname) : null
+})
 
 async function reveal() {
   if (!shown.value) return
@@ -123,7 +126,6 @@ const config = computed(() => {
     { label: '时区', value: row.timezone },
     { label: '内存 / CPU 上限', value: `${row.memoryMb / 1024} GB / ${row.cpuLimit ? `${row.cpuLimit} 核` : '不限制'}` },
     { label: '访问范围', value: row.lanAccess ? '局域网' : '仅本机' },
-    { label: '端口', value: row.httpsPort ? `HTTP ${row.httpPort} · HTTPS ${row.httpsPort}` : `HTTP ${row.httpPort}` },
     { label: '上网方式', value: proxyText(row) },
     { label: '访问宿主机', value: row.hostAccess ? '允许' : '已隔离' },
     { label: '显示缩放', value: `${row.scale} 倍` },
@@ -211,7 +213,7 @@ const config = computed(() => {
       <PermissionButton v-if="shown && can.stop" perm="desktop:instance:operate" icon="stop" @click="operate(shown, 'stop')">停止</PermissionButton>
       <PermissionButton v-if="shown && can.restart" perm="desktop:instance:operate" icon="refresh" @click="operate(shown, 'restart')">重启</PermissionButton>
       <PermissionButton v-if="shown && can.start" perm="desktop:instance:operate" variant="primary" icon="play" @click="operate(shown, 'start')">启动</PermissionButton>
-      <PermissionButton v-if="shown && can.open" perm="desktop:instance:connect" variant="primary" icon="external" @click="openDesktop(shown)">打开桌面</PermissionButton>
+      <PermissionButton v-if="shown && can.open" perm="desktop:instance:connect" variant="primary" icon="external" @click="openDesktop(shown, runtime)">打开桌面</PermissionButton>
     </template>
   </Drawer>
 </template>

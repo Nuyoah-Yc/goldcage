@@ -1,4 +1,5 @@
 import { crudPage, httpClient, type QueryParams } from '@/api'
+import type { DesktopEndpoint } from './utils/address'
 
 /** 桌面的整体状态，与后端 DesktopStatus 一致 */
 export type DesktopStatus = 'not_created' | 'starting' | 'running' | 'stopping' | 'stopped' | 'error' | 'removing' | 'backing_up' | 'restoring' | 'unknown'
@@ -39,6 +40,8 @@ export interface RuntimeView {
   pendingRestart: boolean
   /** 镜像已重新构建，重启后才使用 */
   imageOutdated: boolean
+  /** 访问地址；连不上 Docker 时为空 */
+  endpoint: DesktopEndpoint | null
   gateway: ContainerView | null
   desktop: ContainerView | null
   usage: UsageView | null
@@ -75,8 +78,6 @@ export interface DesktopRow {
   cpuLimit: number | null
   /** 是否允许局域网访问 */
   lanAccess: boolean
-  httpPort: number
-  httpsPort: number | null
   allowedOrigins: string | null
   loginUser: string
   proxyType: ProxyType
@@ -111,9 +112,6 @@ export interface DesktopWriteRequest {
   /** 0 表示不限制 */
   cpuLimit?: number
   lanAccess?: boolean
-  httpPort?: number
-  /** 0 表示不开放 */
-  httpsPort?: number
   allowedOrigins?: string
   loginUser?: string
   /** 新增时留空自动生成，修改时留空表示不变 */
@@ -141,7 +139,6 @@ export interface DesktopOptions {
     timezone: string
     scale: number
     memoryMb: number
-    httpPort: number
     proxyType: ProxyType
     proxyHost: string | null
     proxyPort: number | null
@@ -151,9 +148,7 @@ export interface DesktopOptions {
 export interface DesktopConnection {
   loginUser: string
   loginPassword: string
-  httpPort: number
-  httpsPort: number | null
-  lanAccess: boolean
+  endpoint: DesktopEndpoint
 }
 
 export interface AdoptionCandidate {

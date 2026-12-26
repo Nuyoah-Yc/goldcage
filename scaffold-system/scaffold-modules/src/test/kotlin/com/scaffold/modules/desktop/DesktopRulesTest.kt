@@ -32,15 +32,15 @@ class DesktopRulesTest {
 
     @Test
     fun absentFieldsKeepTheirValuesAndBlankTextClearsOptionalOnes() {
-        val row = sampleInstance().apply { remark = "原备注"; proxyUsername = "u"; proxyPassword = "p"; httpsPort = 3443; cpuLimit = BigDecimal(2) }
+        val row = sampleInstance().apply { remark = "原备注"; proxyUsername = "u"; proxyPassword = "p"; cpuLimit = BigDecimal(2) }
 
         DesktopRules.merge(row, DesktopWriteRequest(memoryMb = 4096))
         assertThat(row.memoryMb).isEqualTo(4096)
-        assertThat(listOf(row.remark, row.proxyUsername, row.proxyPassword, row.httpsPort)).containsExactly("原备注", "u", "p", 3443)
+        assertThat(listOf(row.remark, row.proxyUsername, row.proxyPassword)).containsExactly("原备注", "u", "p")
 
-        // 密码、主机名留空表示不变；备注、代理账号留空表示清空；端口和 CPU 用 0 清空
-        DesktopRules.merge(row, DesktopWriteRequest(remark = " ", proxyUsername = "", proxyPassword = "", loginPassword = "", hostname = "", httpsPort = 0, cpuLimit = BigDecimal.ZERO))
-        assertThat(listOf(row.remark, row.proxyUsername, row.proxyPassword, row.httpsPort, row.cpuLimit)).containsOnlyNulls()
+        // 密码、主机名留空表示不变；备注、代理账号留空表示清空；CPU 用 0 清空
+        DesktopRules.merge(row, DesktopWriteRequest(remark = " ", proxyUsername = "", proxyPassword = "", loginPassword = "", hostname = "", cpuLimit = BigDecimal.ZERO))
+        assertThat(listOf(row.remark, row.proxyUsername, row.proxyPassword, row.cpuLimit)).containsOnlyNulls()
         assertThat(row.loginPassword).isEqualTo("sample-password-0001")
         assertThat(row.hostname).isEqualTo("sample-pc")
     }
@@ -54,8 +54,6 @@ class DesktopRulesTest {
             "缩放" to { scale = 3 },
             "内存" to { memoryMb = 512 },
             "CPU" to { cpuLimit = BigDecimal("0.1") },
-            "网页端口" to { httpPort = 80 },
-            "HTTPS 端口" to { httpsPort = httpPort },
             "登录密码" to { loginPassword = "too-short" },
             "登录账号" to { loginUser = "a:b" },
             "代理地址" to { proxyHost = "bad host" },
@@ -97,7 +95,6 @@ fun sampleInstance() = DesktopInstance().apply {
     hostname = "sample-pc"
     timezone = "America/New_York"
     memoryMb = 6144
-    httpPort = 3100
     loginPassword = "sample-password-0001"
     proxyHost = "host.docker.internal"
     proxyPort = 7890

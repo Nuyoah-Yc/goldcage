@@ -22,13 +22,12 @@ import java.math.RoundingMode
 
 /**
  * 接入已有桌面：把由启动脚本（Compose + `.env`）创建的桌面登记到数据库。
- * 配置从正在使用的容器中读取，只读不写，桌面不会中断；之后修改配置并重启时，才按数据库的配置重建容器，数据卷沿用原来的。
+ * 配置从正在使用的容器中读取，只读不写，桌面不会中断；之后修改配置并重启时，才按数据库的配置重建容器，改用统一入口，数据卷沿用原来的。
  */
 @Service
 class DesktopAdoption(
     private val engine: ContainerEngine,
     private val mapper: DesktopMapper,
-    private val specs: DesktopSpecs,
     private val monitor: DesktopMonitor,
     private val service: DesktopService,
     private val objectMapper: ObjectMapper,
@@ -41,8 +40,8 @@ class DesktopAdoption(
             "hostname" to gateway.hostname,
             "image" to containers.desktop!!.image,
             "status" to resolveStatus(containers).status,
-            "httpPort" to gateway.ports[HTTP]?.hostPort,
-            "lanAccess" to (gateway.ports[HTTP]?.hostIp == "0.0.0.0"),
+            "httpPort" to gateway.ports.getValue(DESKTOP_HTTP).hostPort,
+            "lanAccess" to lanAccess(gateway),
             "directory" to gateway.labels["com.docker.compose.project.working_dir"],
         )
     }
@@ -54,8 +53,10 @@ class DesktopAdoption(
             .groupBy { it.labels[DesktopMonitor.COMPOSE_PROJECT].orEmpty() }
             .filterKeys { it.isNotEmpty() && it !in adopted }
             .mapValues { (_, items) -> DesktopMonitor.composeContainers(items) }
-            .filterValues { it.complete && it.gateway!!.ports.containsKey(HTTP) && it.desktop!!.networkMode.startsWith("container:") && isDesktop(it.desktop) }
+            .filterValues { it.complete && it.gateway!!.ports.containsKey(DESKTOP_HTTP) && it.desktop!!.networkMode.startsWith("container:") && isDesktop(it.desktop) }
     }
+
+    private fun lanAccess(gateway: ContainerSnapshot): Boolean = gateway.ports.getValue(DESKTOP_HTTP).hostIp !in DesktopEntry.LOOPBACK
 
     private fun isDesktop(container: ContainerSnapshot): Boolean =
         container.labels["org.opencontainers.image.title"] == "GoldCage" && container.env.containsKey("CUSTOM_USER") && container.env.containsKey("PASSWORD")
@@ -79,9 +80,10 @@ class DesktopAdoption(
             scale = desktop.env["GDK_SCALE"]?.toDoubleOrNull()?.toInt()?.coerceIn(1, 2) ?: 1
             memoryMb = (desktop.memoryBytes shr 20).toInt().takeIf { it > 0 } ?: 8192
             cpuLimit = desktop.nanoCpus.takeIf { it > 0 }?.let { BigDecimal(it).divide(BigDecimal(1_000_000_000), 2, RoundingMode.HALF_UP) }
-            lanAccess = gateway.ports.getValue(HTTP).hostIp !in setOf("127.0.0.1", "localhost", "::1")
-            httpPort = gateway.ports.getValue(HTTP).hostPort
-            httpsPort = gateway.ports[HTTPS]?.hostPort
+            lanAccess = lanAccess(gateway)
+            // 启动脚本写入的本机地址带着原来的端口，改用统一入口后不再适用
+            allowedOrigins = desktop.env["SELKIES_ALLOWED_ORIGINS"].orEmpty().split(",").map { it.trim() }
+                .filterNot { it.isEmpty() || LOCAL_ORIGIN.matches(it) }.joinToString(",").ifEmpty { null }
             loginUser = desktop.env.getValue("CUSTOM_USER")
             loginPassword = desktop.env.getValue("PASSWORD")
             // 口令丢失后已保存的登录状态无法解锁，必须一并接入
@@ -93,7 +95,6 @@ class DesktopAdoption(
             hostAccess = true
         }
         readSources(desktop, row)
-        row.allowedOrigins = desktop.env["SELKIES_ALLOWED_ORIGINS"]?.takeIf { it != specs.defaultOrigins(row) }
         readProxy(gateway, row, notes)
         DesktopRules.validate(row)
         service.requireUnique(row)
@@ -136,7 +137,6 @@ class DesktopAdoption(
     }
 
     companion object {
-        private const val HTTP = 3000
-        private const val HTTPS = 3001
+        private val LOCAL_ORIGIN = Regex("https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?")
     }
 }

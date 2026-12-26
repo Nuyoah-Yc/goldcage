@@ -91,7 +91,7 @@ GoldCage 用 Docker 运行完整的 Linux 桌面，里面装好了 Claude、Code
 | 更新桌面里的应用 | 双击桌面上的 **Update Apps** |
 | 备份或恢复 | 桌面详情里的「备份」 |
 | 在电脑和桌面之间传文件 | 桌面网页左侧边栏的「文件」 |
-| 从手机或其他电脑打开 | 编辑桌面，把「谁可以打开」改为局域网，并设置 HTTPS 端口 |
+| 从手机或其他电脑打开 | 编辑桌面，把「谁可以打开」改为局域网，保存并重启。全部桌面共用 HTTPS 端口 5443 |
 | 忘记 `admin` 的密码 | `windows\admin.bat reset-password`，macOS 和 Linux 换成对应脚本 |
 | 停止管理后台 | `windows\admin.bat stop`，正在运行的桌面不受影响 |
 

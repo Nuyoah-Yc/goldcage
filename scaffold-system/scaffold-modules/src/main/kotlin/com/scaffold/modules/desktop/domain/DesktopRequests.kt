@@ -14,9 +14,7 @@ import java.math.BigDecimal
  * @property memoryMb 内存上限（MB）
  * @property cpuLimit CPU 上限（核），0 表示不限制
  * @property lanAccess 是否允许局域网访问
- * @property httpPort 网页访问端口；新增时留空自动分配
- * @property httpsPort HTTPS 访问端口，0 表示不开放
- * @property allowedOrigins 允许的网页来源，多个用英文逗号分隔；空表示按监听范围自动处理
+ * @property allowedOrigins 允许的网页来源，多个用英文逗号分隔；空表示只接受同一地址打开的网页
  * @property loginUser 桌面网页登录账号
  * @property loginPassword 桌面网页登录密码；新增时留空自动生成，修改时留空表示不变
  * @property proxyType 上游代理类型：socks5、http、direct
@@ -40,8 +38,6 @@ data class DesktopWriteRequest(
     val memoryMb: Int? = null,
     val cpuLimit: BigDecimal? = null,
     val lanAccess: Boolean? = null,
-    val httpPort: Int? = null,
-    val httpsPort: Int? = null,
     val allowedOrigins: String? = null,
     val loginUser: String? = null,
     val loginPassword: String? = null,

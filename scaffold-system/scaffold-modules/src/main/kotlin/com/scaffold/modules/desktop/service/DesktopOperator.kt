@@ -37,6 +37,7 @@ class DesktopOperator(
     private val mapper: DesktopMapper,
     private val specs: DesktopSpecs,
     private val monitor: DesktopMonitor,
+    private val entry: DesktopEntry,
     private val backups: DesktopBackups,
     @Value("\${scaffold.desktop.poll-interval:1s}") private val pollInterval: Duration,
     @Value("\${scaffold.desktop.recover-delay:20s}") private val recoverDelay: Duration,
@@ -201,6 +202,7 @@ class DesktopOperator(
         }
         val gateway = containers.gateway ?: throw EngineException("网关容器创建后又被删除")
         val desktop = containers.desktop ?: throw EngineException("桌面容器创建后又被删除")
+        if (DesktopEntry.serves(gateway)) entry.attach(listOf(instance))
 
         // 桌面共用网关的网络：网关只要重启过，桌面就必须跟着重启
         val refreshNetwork = restart || !gateway.running || networkDetached(gateway, desktop)
@@ -238,6 +240,7 @@ class DesktopOperator(
     private fun removeContainers(instance: DesktopInstance, containers: DesktopContainers) {
         containers.desktop?.takeIf { it.running }?.let { engine.stop(it.id, STOP_TIMEOUT) }
         containers.all.forEach { engine.remove(it.id) }
+        entry.detach(instance)
         engine.removeNetwork(specs.networkName(instance))
     }
 
@@ -331,7 +334,7 @@ class DesktopOperator(
     // ── 自动恢复 ──
 
     /**
-     * 后端启动后先做一次开机恢复，之后定期检查断网的桌面。
+     * 后端启动后先做一次开机恢复，之后定期检查断网的桌面。每次都顺便核对统一入口：入口重建后不再连着各台桌面的网络，要重新接入。
      *
      * 开机恢复：Docker 重启后会先后拉起各个容器，但桌面依赖网关的网络，先于网关启动时会失败且不再重试。
      * 网关在运行、桌面没起来或断网，而且用户没有要求停止的，自动重启。
@@ -340,16 +343,26 @@ class DesktopOperator(
     fun keepRecovering() {
         threads.execute {
             try {
+                attachEntry()
                 Thread.sleep(recoverDelay)
                 recover("没有随 Docker 恢复") { _, containers -> containers.gateway?.running == true && resolveStatus(containers).status == DesktopStatus.ERROR }
                 var suspects = emptySet<Long>()
                 while (true) {
                     Thread.sleep(recoverInterval)
+                    attachEntry()
                     suspects = recoverDetached(suspects)
                 }
             } catch (_: InterruptedException) {
                 // 后端正在关闭
             }
+        }
+    }
+
+    private fun attachEntry() {
+        try {
+            entry.attach(mapper.selectAll().filter { monitor.operationOf(it.id) == null && monitor.containersOf(it).gateway?.let(DesktopEntry::serves) == true })
+        } catch (ex: Exception) {
+            log.debug("跳过桌面入口检查：{}", ex.message)
         }
     }
 

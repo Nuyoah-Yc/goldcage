@@ -8,7 +8,6 @@ import com.scaffold.modules.desktop.engine.ContainerFile
 import com.scaffold.modules.desktop.engine.ContainerSpec
 import com.scaffold.modules.desktop.engine.HealthSpec
 import com.scaffold.modules.desktop.engine.MountSpec
-import com.scaffold.modules.desktop.engine.PortMapping
 import org.springframework.core.io.ClassPathResource
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
@@ -18,8 +17,11 @@ import java.util.HexFormat
 
 const val LABEL_KEY = "goldcage.desktop.key"
 const val LABEL_ROLE = "goldcage.desktop.role"
+const val LABEL_SCOPE = "goldcage.desktop.scope"
 const val ROLE_GATEWAY = "gateway"
 const val ROLE_DESKTOP = "desktop"
+const val SCOPE_LAN = "lan"
+const val SCOPE_LOCAL = "local"
 const val DMI_DIRECTORY = "/sys/devices/virtual/dmi/id"
 
 private const val CONFIG_PATH = "/etc/sing-box/config.json"
@@ -51,8 +53,13 @@ class DesktopSpecs {
     fun labels(instance: DesktopInstance, role: String): Map<String, String> =
         mapOf(LABEL_KEY to instance.instanceKey, LABEL_ROLE to role)
 
+    /** 桌面网页在统一入口下的路径。 */
+    fun path(instance: DesktopInstance): String = "/${instance.instanceKey}/"
+
+    fun scope(instance: DesktopInstance): String = if (instance.lanAccess) SCOPE_LAN else SCOPE_LOCAL
+
+    /** 不映射宿主机端口，网页由统一入口转发，见 [DesktopEntry]。 */
     fun gateway(instance: DesktopInstance, gatewayImage: String): ContainerSpec {
-        val hostIp = if (instance.lanAccess) "0.0.0.0" else "127.0.0.1"
         val files = buildList {
             add(ContainerFile(CONFIG_PATH, singBoxConfig(instance), 0b110_000_000))
             if (!instance.hostAccess) add(ContainerFile(GUARD_PATH, GUARD_RULES, 0b110_000_000))
@@ -68,15 +75,13 @@ class DesktopSpecs {
             image = gatewayImage,
             hostname = instance.hostname,
             entrypoint = listOf("/bin/sh", "-ec", script),
-            labels = labels(instance, ROLE_GATEWAY),
+            labels = labels(instance, ROLE_GATEWAY) + (LABEL_SCOPE to scope(instance)),
             networkMode = networkName(instance),
+            // 局域网入口只认这个别名，见 entry/nginx.conf；「仅本机」的桌面没有它，从其他设备就打不开
+            aliases = if (instance.lanAccess) listOf("goldcage-${instance.instanceKey}-lan") else emptyList(),
             capAdd = listOf("NET_ADMIN"),
             devices = listOf("/dev/net/tun"),
             extraHosts = listOf("host.docker.internal:host-gateway"),
-            ports = buildMap {
-                put(3000, PortMapping(hostIp, instance.httpPort))
-                instance.httpsPort?.let { put(3001, PortMapping(hostIp, it)) }
-            },
             health = HealthSpec(listOf("CMD", "test", "-d", "/sys/class/net/tun0"), Duration.ofSeconds(3), Duration.ofSeconds(2), 20),
             files = files,
         )
@@ -106,7 +111,9 @@ class DesktopSpecs {
         "CUSTOM_USER" to instance.loginUser,
         "PASSWORD" to instance.loginPassword,
         "SELKIES_ENABLE_BASIC_AUTH" to "true",
-        "SELKIES_ALLOWED_ORIGINS" to (instance.allowedOrigins ?: defaultOrigins(instance)),
+        "SUBFOLDER" to path(instance),
+        // 空值表示只接受同一地址打开的网页
+        "SELKIES_ALLOWED_ORIGINS" to instance.allowedOrigins.orEmpty(),
         "SELKIES_COMMAND_ENABLED" to "false",
         "PUID" to "1000",
         "PGID" to "1000",
@@ -132,11 +139,6 @@ class DesktopSpecs {
         "SELKIES_WEBCAM_ON_START" to if (instance.webcam) "demand" else "false",
         "TITLE" to instance.pageTitle,
     )
-
-    /** 仅本机访问时限定两个回环地址；局域网地址会变，交给桌面自带的同源检查（空值）。 */
-    fun defaultOrigins(instance: DesktopInstance): String =
-        if (instance.lanAccess) "" else "http://127.0.0.1:${instance.httpPort},http://localhost:${instance.httpPort}" +
-            instance.httpsPort?.let { ",https://127.0.0.1:$it,https://localhost:$it" }.orEmpty()
 
     /** sing-box 配置，结构与 `proxy/sing-box.json.example` 相同，出站换成数据库中的上游代理。 */
     fun singBoxConfig(instance: DesktopInstance): String {

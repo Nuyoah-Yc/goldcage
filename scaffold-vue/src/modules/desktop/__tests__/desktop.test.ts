@@ -13,11 +13,16 @@ test('sse parser joins chunks, skips heartbeats and keeps partial events', () =>
 })
 
 test('desktop address follows where the console is opened from', () => {
-  const local = { httpPort: 3100, httpsPort: 3101, lanAccess: false }
-  assert.deepEqual(desktopAddress(local, 'localhost'), { url: 'http://127.0.0.1:3100/', reachable: true })
+  const lan = { path: '/0123456789ab/', localPort: 5444, lanPort: 5443 }
+  assert.deepEqual(desktopAddress(lan, 'localhost'), { url: 'http://127.0.0.1:5444/0123456789ab/', reachable: true })
+  assert.deepEqual(desktopAddress(lan, '192.168.1.5'), { url: 'https://192.168.1.5:5443/0123456789ab/', reachable: true })
+  // 仅本机的桌面，以及没有 HTTPS 端口的旧桌面，从其他设备打不开，要说明原因而不是给出 HTTP 地址
+  const local = { ...lan, lanPort: null }
+  assert.equal(desktopAddress(local, '127.0.0.1').reachable, true)
   assert.equal(desktopAddress(local, '192.168.1.5').reachable, false)
-  assert.equal(desktopAddress({ ...local, lanAccess: true }, '192.168.1.5').url, 'https://192.168.1.5:3101/')
-  assert.equal(desktopAddress({ ...local, lanAccess: true, httpsPort: null }, '192.168.1.5').url, 'http://192.168.1.5:3100/')
+  assert.match(desktopAddress(local, '192.168.1.5').reason!, /局域网/)
+  // 还没有重建的旧桌面仍用自己的端口
+  assert.equal(desktopAddress({ path: '/', localPort: 3000, lanPort: 3001 }, '192.168.1.5').url, 'https://192.168.1.5:3001/')
 })
 
 test('login is embedded in the address without breaking special characters', () => {

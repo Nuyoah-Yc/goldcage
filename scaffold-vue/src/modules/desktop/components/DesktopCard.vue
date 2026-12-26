@@ -45,7 +45,7 @@ const note = computed(() => {
         <StatusBadge :status="status" />
         <span v-if="status === 'running' && runtime?.startedAt" class="desk-uptime tnum">{{ formatUptime(runtime.startedAt, now) }}</span>
       </div>
-      <button v-if="canOpen" type="button" class="desk-open" :aria-label="`打开 ${row.name}`" @click="openDesktop(row)">
+      <button v-if="canOpen" type="button" class="desk-open" :aria-label="`打开 ${row.name}`" @click="openDesktop(row, runtime)">
         <span><Icon name="external" :size="16" />打开桌面</span>
       </button>
     </DesktopScreen>
@@ -53,7 +53,7 @@ const note = computed(() => {
     <div class="desk-body">
       <div class="desk-title">
         <button type="button" class="link-btn desk-name" @click="emit('detail')">{{ row.name }}</button>
-        <span class="desk-meta">{{ row.hostname }}<i />{{ row.lanAccess ? '局域网' : '仅本机' }}<i /><span class="tnum">{{ row.httpPort }}</span></span>
+        <span class="desk-meta">{{ row.hostname }}<i />{{ row.lanAccess ? '局域网' : '仅本机' }}</span>
       </div>
 
       <p v-if="note" :class="['desk-note', `is-${note.tone}`]" :title="note.text" role="status">
@@ -74,7 +74,7 @@ const note = computed(() => {
       </dl>
 
       <div class="desk-actions">
-        <Button v-if="canOpen" variant="primary" size="sm" icon="external" @click="openDesktop(row)">打开桌面</Button>
+        <Button v-if="canOpen" variant="primary" size="sm" icon="external" @click="openDesktop(row, runtime)">打开桌面</Button>
         <PermissionButton v-else-if="can.start" perm="desktop:instance:operate" variant="primary" size="sm" icon="play" :loading="isSubmitting(row.id)" @click="operate(row, 'start')">启动</PermissionButton>
         <PermissionButton v-if="can.stop" perm="desktop:instance:operate" size="sm" icon="stop" :disabled="isSubmitting(row.id)" @click="operate(row, 'stop')">{{ status === 'starting' ? '取消启动' : '停止' }}</PermissionButton>
         <span class="desk-spacer" />

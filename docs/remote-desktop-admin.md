@@ -18,10 +18,25 @@
 - 网页默认监听 `0.0.0.0`，同一网络的设备可以用这台电脑的局域网 IP 打开。连接是普通 HTTP，登录密码和内容在网络上没有加密，请只在信任的网络里使用；需要跨网络访问时，在前面加一层 HTTPS 反向代理。只想本机访问时，设置 `ADMIN_BIND=127.0.0.1` 再启动。
 - 脚手架自带两个演示账号 `chensy` 和 `wumin`，密码是公开的 `admin123`，默认没有任何菜单权限。对局域网开放后，建议在「用户管理」中停用或改密码，并且不要给它们授权。
 - 新建用户的初始密码在首次启动时换成随机值，可在「参数配置」中查看和修改。
-- 从其他设备打开桌面时，这台桌面的访问范围要设为「局域网」，并建议设置 HTTPS 端口。证书是自签名的，浏览器首次会提示不安全，确认后继续即可。
+- 全部桌面共用一个 HTTPS 端口 5443，见[打开桌面的地址](#打开桌面的地址)。
 - 构建时连不上外网，多半是本机代理软件的虚拟地址段与 Docker 网络冲突。Docker Desktop 用户可以先设置 `BUILD_PROXY=http://http.docker.internal:3128`，`admin.bat` 已默认这样做。国内网络还可以设置 `MAVEN_MIRROR_URL` 和 `NPM_REGISTRY`，写法见 `compose.admin.yaml`。
 - 桌面备份默认存在项目目录的 `backups` 文件夹。换位置时，设置环境变量 `ADMIN_BACKUP_DIR`（绝对路径）再启动。
 - 数据在 `goldcage-admin_postgres-data` 和 `goldcage-admin_backend-data` 两个数据卷里。桌面的登录密码、代理密码和钥匙环口令以明文存在数据库中，请像保护 `.env` 一样保护数据库和它的备份。
+
+## 打开桌面的地址
+
+桌面自己不占用端口，都由 `entry` 服务统一转发，用路径里的桌面标识区分。点「打开桌面」会自动使用正确的地址：
+
+| 在哪里打开 | 地址 | 能打开的桌面 |
+| --- | --- | --- |
+| 同一网络的其他设备 | `https://局域网IP:5443/桌面标识/` | 访问范围是「局域网」的桌面 |
+| 运行 Docker 的这台电脑 | `http://127.0.0.1:5444/桌面标识/` | 全部桌面 |
+
+- 防火墙只需要放行 5443。5444 只监听 `127.0.0.1`，其他设备连不上。端口被占用时，设置 `ADMIN_DESKTOP_PORT`、`ADMIN_DESKTOP_LOCAL_PORT` 再启动。
+- 其他设备必须用 HTTPS：浏览器不允许在普通 HTTP 下解码画面，会黑屏并提示 `requires a secure connection (HTTPS)`。证书是自签名的，首次打开时浏览器会提示不安全，确认一次后所有桌面都能用。证书保存在数据卷 `goldcage-admin_entry-certs` 里，更新后不变。
+- 停止或更新管理后台时 `entry` 保持运行，打开着的桌面不会断开。只有更新 `entry` 自己时，网页连接会断开一下，桌面里的程序不受影响。
+- 全部桌面共用一个地址，浏览器会把它们当成同一个网站。如果一台桌面被入侵，它的网页可能影响同一个浏览器里打开的其他桌面。所以不要把互不信任的人用的桌面放在同一套后台里。管理后台使用单独的端口，不受影响。
+- 升级到统一入口之前创建的桌面，在重启之前仍使用原来的端口，重启后改用上面的地址，旧地址失效。
 
 ## 状态说明
 
@@ -81,9 +96,9 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 
 ## 接入用启动脚本创建的桌面
 
-「接入已有桌面」会从正在使用的容器读取端口、登录密码、代理、资源上限、数据卷和钥匙环口令，写入数据库。过程中只读不写，桌面不会重启。
+「接入已有桌面」会从正在使用的容器读取访问范围、登录密码、代理、资源上限、数据卷和钥匙环口令，写入数据库。过程中只读不写，桌面不会重启。
 
-- 接入后可以直接启停。修改配置并重启时，后端会移除原来的 Compose 容器，按数据库的配置重建。用户数据的数据卷沿用原来的，其余目录合并进来；用户数据原来在宿主机文件夹时，复制到新的数据卷。
+- 接入后可以直接启停。修改配置并重启时，后端会移除原来的 Compose 容器，按数据库的配置重建，改用统一入口，原来的端口不再使用。用户数据的数据卷沿用原来的，其余目录合并进来；用户数据原来在宿主机文件夹时，复制到新的数据卷。
 - 接入后不要再运行 `start` 脚本或 `docker compose up`，否则会再创建一套容器并争用端口。
 - 使用内置 Mihomo 容器（`COMPOSE_PROFILES=mihomo`）的桌面，上游代理地址是只在原项目内可用的 `mihomo`。重建前请先改成宿主机或局域网上的代理。`MIHOMO_WINDOWS=1` 的独立模式不受影响，但仍需用原来的脚本启动 Mihomo。
 
@@ -93,6 +108,8 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 
 - **网关**：sing-box 用 TUN 接管全部流量并转发到上游代理，只有它拥有 `NET_ADMIN`。
 - **桌面**：共用网关的网络，没有任何额外能力，不挂载 `docker.sock`。
+
+两个容器都不映射宿主机端口。后端把 `entry` 接入每台桌面的网络来转发网页，桌面之间仍然互不相通；`entry` 不在后台的网络里，接触不到数据库和后端。「仅本机」的桌面在局域网端口上查不到，所以从其他设备打不开。
 
 「访问宿主机」关闭时，网关加载一组 nftables 规则：除了 sing-box 自己的连接和网页访问的回包，其他流量不能绕过 TUN。同时 sing-box 拒绝访问局域网地址。桌面没有 `NET_ADMIN`，改不了这些规则。
 
@@ -142,7 +159,7 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | `GET /runtime`、`GET /runtime/stream` | 当前状态，以及持续推送（SSE） |
 | `GET /adoption`、`POST /adoption` | 可接入的桌面，执行接入 |
 
-桌面镜像、网关镜像，以及新增桌面时的默认代理、内存和起始端口在「参数配置」中修改，键名以 `desktop.` 开头。两个镜像由全部桌面共用，修改后各桌面会提示重启生效。
+桌面镜像、网关镜像，以及新增桌面时的默认代理和内存在「参数配置」中修改，键名以 `desktop.` 开头。两个镜像由全部桌面共用，修改后各桌面会提示重启生效。
 
 ## 代码位置
 
@@ -152,10 +169,11 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | 后端模块 | `scaffold-system/scaffold-modules/src/main/kotlin/com/scaffold/modules/desktop` |
 | 配置换算成容器参数 | `service/DesktopSpecs.kt`，环境变量与根目录 `compose.yaml` 对应，两边要同步修改 |
 | 启停流程、自动恢复 | `service/DesktopOperator.kt` |
+| 统一入口 | 转发规则在根目录 `entry`，接入网络和生成地址在 `service/DesktopEntry.kt` |
 | 备份与恢复 | `service/DesktopBackups.kt` |
 | 实时状态与推送 | `service/DesktopMonitor.kt` |
 | Docker 接口 | `engine/DockerContainerEngine.kt` |
 | 前端页面 | `scaffold-vue/src/modules/desktop` |
 | 测试 | `scaffold-modules/src/test`、`scaffold-admin/src/test/.../DesktopApiTest.kt`（用内存版引擎，不创建真实容器）、`scaffold-vue/src/modules/desktop/__tests__` |
 
-本机开发时后端连接本机 Docker：Windows 用命名管道，其他系统用 `/var/run/docker.sock`。需要连接别处时设置 `scaffold.desktop.docker-host`。`security/chromium-seccomp.json` 在后端资源目录里有一份副本，单元测试会核对两份是否一致。
+本机开发时后端连接本机 Docker：Windows 用命名管道，其他系统用 `/var/run/docker.sock`。需要连接别处时设置 `scaffold.desktop.docker-host`。打开桌面需要统一入口，用 `docker compose -f compose.admin.yaml up -d entry` 单独启动。`security/chromium-seccomp.json` 在后端资源目录里有一份副本，单元测试会核对两份是否一致。

@@ -7,7 +7,8 @@
 # Windows 双击 windows/admin.bat 即可完成以上步骤。
 #
 # 桌面容器由后端直接创建，不属于本编排：停止或更新管理后台不影响正在运行的桌面。
-# 数据库、Redis 和后端接口都不对外开放端口，只有网页监听 0.0.0.0，同一网络的设备都能打开。
+# 对外只有两个端口：管理后台的网页（5173），以及全部桌面共用的入口（HTTPS 5443）。
+# 两者不能合并成一个：同一个端口下的网页能互相读取数据，桌面里的程序就可能拿到后台的登录凭证。
 
 name: goldcage-admin
 
@@ -82,6 +83,10 @@ services:
       # 首次启动为管理员 admin 生成随机密码，保存在这个文件里；自己改过密码后文件会被删除
       INITIAL_ADMIN_PASSWORD_FILE: /data/initial-admin-password
       DESKTOP_BACKUP_DIR: /backups
+      # 桌面入口：按标签找到 entry 容器，端口用来生成打开桌面的地址
+      DESKTOP_ENTRY: ${COMPOSE_PROJECT_NAME}
+      DESKTOP_ENTRY_PORT: ${ADMIN_DESKTOP_PORT:-5443}
+      DESKTOP_ENTRY_LOCAL_PORT: ${ADMIN_DESKTOP_LOCAL_PORT:-5444}
       # JVM 时区与数据库会话时区保持一致，避免写入时间相差 8 小时
       TZ: Asia/Shanghai
     volumes:
@@ -95,6 +100,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # 后端启动后马上把入口接入各台桌面的网络
+      entry:
+        condition: service_started
     healthcheck:
       # eclipse-temurin:25-jre 不含 curl / wget，用 bash 的 /dev/tcp 请求健康检查接口并确认返回 UP
       test:
@@ -132,6 +140,44 @@ services:
       start_interval: 1s
     restart: unless-stopped
 
+  # 全部桌面共用的网页入口，按路径 /<桌面标识>/ 转发。单独一个服务，更新前后端时打开着的桌面不会断开。
+  entry:
+    image: goldcage-admin-entry:1
+    logging: *logging
+    build:
+      context: ./entry
+      # 来源证明里有构建时间，会让镜像每次都变。内容没改时镜像要保持不变，更新后台才不会重建入口、断开桌面
+      provenance: false
+      args:
+        HTTP_PROXY: ${BUILD_PROXY:-}
+        HTTPS_PROXY: ${BUILD_PROXY:-}
+    labels:
+      goldcage.entry: ${COMPOSE_PROJECT_NAME}
+    ports:
+      # 局域网设备用 HTTPS 打开「局域网」桌面；「仅本机」桌面在这个端口上打不开
+      - "0.0.0.0:${ADMIN_DESKTOP_PORT:-5443}:8443"
+      # 本机打开桌面用，浏览器不会提示证书问题；不要改成监听其他地址
+      - "127.0.0.1:${ADMIN_DESKTOP_LOCAL_PORT:-5444}:8080"
+    volumes:
+      - entry-certs:/certs
+    # 不加入默认网络，入口接触不到数据库和后端
+    networks:
+      - entry
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+      start_interval: 1s
+    restart: unless-stopped
+
+networks:
+  entry:
+    # Docker 按名称顺序选择默认出口，这个名字要排在桌面网络 goldcage-* 前面，新增桌面时入口的出口才不会切换
+    name: desktop-entry-${COMPOSE_PROJECT_NAME}
+
 volumes:
   postgres-data:
   backend-data:
+  entry-certs:

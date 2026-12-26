@@ -28,7 +28,6 @@ object DesktopRules {
 
     const val MIN_MEMORY_MB = 2048
     const val MAX_MEMORY_MB = 1_048_576
-    private const val MIN_PORT = 1024
 
     /** 像一台真实电脑的主机名，避免所有桌面共用同一个名字。 */
     fun randomHostname(): String = pick(NAMES.split(" ")) + "-" + pick(SUFFIXES.split(" "))
@@ -53,8 +52,6 @@ object DesktopRules {
         request.memoryMb?.let { row.memoryMb = it }
         request.cpuLimit?.let { row.cpuLimit = it.takeIf { value -> value.signum() != 0 } }
         request.lanAccess?.let { row.lanAccess = it }
-        request.httpPort?.let { row.httpPort = it }
-        request.httpsPort?.let { row.httpsPort = it.takeIf { port -> port != 0 } }
         request.allowedOrigins?.let { row.allowedOrigins = trimToNull(it)?.split(",")?.joinToString(",") { origin -> origin.trim().trimEnd('/') } }
         trimToNull(request.loginUser)?.let { row.loginUser = it }
         trimToNull(request.loginPassword)?.let { row.loginPassword = it }
@@ -90,11 +87,6 @@ object DesktopRules {
         require(row.scale in 1..2) { "显示缩放只能是 1 或 2" }
         require(row.memoryMb in MIN_MEMORY_MB..MAX_MEMORY_MB) { "内存上限不能低于 $MIN_MEMORY_MB MB" }
         row.cpuLimit?.let { require(it.toDouble() in 0.5..512.0) { "CPU 上限不能低于 0.5 核" } }
-        requirePort(row.httpPort, "网页端口")
-        row.httpsPort?.let {
-            requirePort(it, "HTTPS 端口")
-            require(it != row.httpPort) { "HTTPS 端口不能与网页端口相同" }
-        }
         row.allowedOrigins?.takeIf { it.isNotEmpty() }?.split(",")?.forEach { require(ORIGIN.matches(it)) { "网页来源格式不正确：$it" } }
         require(LOGIN_USER.matches(row.loginUser)) { "登录账号只能使用英文字母、数字和 . _ -，最多 32 位" }
         require(LOGIN_PASSWORD.matches(row.loginPassword)) { "登录密码为 16 到 128 位，只能使用英文字母、数字和 . _ ~ -" }
@@ -108,8 +100,6 @@ object DesktopRules {
         require(PROXY_HOST.matches(row.proxyHost.orEmpty())) { "代理地址格式不正确" }
         require(row.proxyPort in 1..65_535) { "代理端口要在 1 到 65535 之间" }
     }
-
-    private fun requirePort(port: Int, label: String) = require(port in MIN_PORT..65_535) { "$label 要在 $MIN_PORT 到 65535 之间" }
 
     private inline fun require(condition: Boolean, message: () -> String) {
         if (!condition) throw BusinessException(message())

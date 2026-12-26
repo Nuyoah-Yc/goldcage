@@ -68,6 +68,15 @@ fun resolveStatus(containers: DesktopContainers): ResolvedStatus {
     }
 }
 
+/**
+ * 打开桌面网页的地址，由前端按自己所在的设备选择。
+ *
+ * @property path 网页路径，以斜杠开头和结尾
+ * @property localPort 在 Docker 所在的电脑上用 HTTP 打开的端口，只监听 127.0.0.1
+ * @property lanPort 从其他设备用 HTTPS 打开的端口；为空表示只能在本机打开
+ */
+data class DesktopEndpoint(val path: String, val localPort: Int, val lanPort: Int?)
+
 /** 单个容器的摘要，用于详情展示。 */
 data class ContainerView(val name: String, val state: String, val health: String?, val image: String, val startedAt: Instant?)
 
@@ -91,6 +100,7 @@ data class UsageView(
  * @property warning 不影响使用但需要留意的问题，如上游代理连不上
  * @property pendingRestart 配置已修改，重启后才生效
  * @property imageOutdated 镜像已重新构建，重启后才使用新镜像
+ * @property endpoint 访问地址；连不上 Docker 时为空
  */
 data class RuntimeView(
     val id: Long,
@@ -101,6 +111,7 @@ data class RuntimeView(
     val startedAt: Instant? = null,
     val pendingRestart: Boolean = false,
     val imageOutdated: Boolean = false,
+    val endpoint: DesktopEndpoint? = null,
     val gateway: ContainerView? = null,
     val desktop: ContainerView? = null,
     val usage: UsageView? = null,

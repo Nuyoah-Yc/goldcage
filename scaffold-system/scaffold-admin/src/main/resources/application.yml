@@ -43,6 +43,11 @@ scaffold:
   desktop:
     # 桌面备份的存放目录，每份备份一个子目录；含登录状态，请放在只有自己能访问的位置
     backup-dir: ${DESKTOP_BACKUP_DIR:./backups}
+    # 全部桌面共用的网页入口，即 compose.admin.yaml 的 entry 服务：容器标签 goldcage.entry 的值，以及映射到宿主机的两个端口
+    entry:
+      id: ${DESKTOP_ENTRY:goldcage-admin}
+      port: ${DESKTOP_ENTRY_PORT:5443}
+      local-port: ${DESKTOP_ENTRY_LOCAL_PORT:5444}
   jwt:
     secret: "${JWT_SECRET}"
     expires-seconds: 7200

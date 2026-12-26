@@ -61,6 +61,7 @@ class DesktopMonitor(
     private val engine: ContainerEngine,
     private val mapper: DesktopMapper,
     private val specs: DesktopSpecs,
+    private val entry: DesktopEntry,
     private val params: ParamReader,
 ) : DisposableBean {
 
@@ -150,11 +151,12 @@ class DesktopMonitor(
             val desktopImage = desktopImage()
             val gatewayImage = gatewayImage()
             val desktopImageId = engine.imageId(desktopImage)
+            val reachable = entry.networks()
             val live = HashSet<String>()
             val views = mapper.selectAll().map { instance ->
                 val containers = containersOf(instance)
                 containers.all.filter { it.running }.mapTo(live) { it.id }
-                viewOf(instance, containers, specs.fingerprint(instance, desktopImage, gatewayImage), desktopImageId, info.cpus)
+                viewOf(instance, containers, specs.fingerprint(instance, desktopImage, gatewayImage), desktopImageId, reachable, info.cpus)
             }
             syncMeters(live)
             RuntimeSnapshot(EngineView(true, null, info.version, info.cpus, info.memoryBytes), views, at)
@@ -177,22 +179,26 @@ class DesktopMonitor(
         containers: DesktopContainers,
         fingerprint: String,
         desktopImageId: String?,
+        reachable: Set<String>,
         cpus: Int,
     ): RuntimeView {
         val operation = operations[instance.id]
         val resolved = resolveStatus(containers)
         val desktop = containers.desktop
         val created = containers.complete
+        val gateway = containers.gateway
+        val unreachable = gateway != null && DesktopEntry.serves(gateway) && specs.networkName(instance) !in reachable
         return RuntimeView(
             id = instance.id,
             status = operation?.kind?.status ?: resolved.status,
             step = operation?.step ?: resolved.reason,
             error = instance.lastError.takeIf { operation == null },
-            warning = warnings[instance.id].takeIf { resolved.status == DesktopStatus.RUNNING },
+            warning = (if (unreachable) ENTRY_WARNING else warnings[instance.id]).takeIf { resolved.status == DesktopStatus.RUNNING },
             startedAt = desktop?.takeIf { it.running }?.startedAt,
             pendingRestart = created && instance.appliedHash != fingerprint,
             imageOutdated = created && desktopImageId != null && desktopImageId != desktop?.imageId,
-            gateway = containers.gateway?.let(::containerView),
+            endpoint = entry.endpoint(instance, gateway),
+            gateway = gateway?.let(::containerView),
             desktop = desktop?.let(::containerView),
             usage = usageOf(instance, containers, cpus),
         )
@@ -379,6 +385,7 @@ class DesktopMonitor(
         private val HEARTBEAT: Duration = Duration.ofSeconds(15)
         private val STREAM_LIFETIME: Duration = Duration.ofMinutes(10)
         private const val MAX_VIEWERS = 200
+        private const val ENTRY_WARNING = "桌面网页入口没有接通，暂时打不开。一般一分钟内自动恢复，否则请检查管理后台的 entry 服务"
 
         /**
          * Compose 项目中的网关与桌面。

@@ -18,7 +18,7 @@ case "$*" in
   "image inspect goldcage-admin-"*) test -e built ;;
   "images -q --filter label=org.opencontainers.image.title=GoldCage") echo "${DESKTOP_IMAGE_ID:-}" ;;
   "compose -f compose.admin.yaml build") test "${BUILD_FAIL:-0}" = 0 && touch built ;;
-  "compose -f compose.admin.yaml up -d --wait"|"compose -f compose.admin.yaml stop"|"compose -f compose.admin.yaml ps --all") ;;
+  "compose -f compose.admin.yaml up -d --wait"|"compose -f compose.admin.yaml stop frontend backend redis postgres"|"compose -f compose.admin.yaml ps --all") ;;
   "compose -f compose.admin.yaml port frontend 80") echo "${MAPPING:-0.0.0.0:5173}" ;;
   *" exec -T backend sh -c "*reset-admin-password) test "${STOPPED:-0}" = 0 && touch marked ;;
   "compose -f compose.admin.yaml restart backend") test -e marked && echo new-password > password ;;

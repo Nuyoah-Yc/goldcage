@@ -41,7 +41,7 @@ import kotlin.concurrent.withLock
 
 private const val DEFAULT_ORDER = "t.id DESC"
 private val SORTABLE = mapOf(
-    "name" to "t.instance_name", "httpPort" to "t.http_port", "memoryMb" to "t.memory_mb", "createTime" to "t.create_time",
+    "name" to "t.instance_name", "memoryMb" to "t.memory_mb", "createTime" to "t.create_time",
 )
 
 /** 远程桌面管理：配置的增删改查，以及对单台桌面的操作入口。容器的实际动作由 [DesktopOperator] 执行。 */
@@ -50,6 +50,7 @@ class DesktopService(
     private val mapper: DesktopMapper,
     private val engine: ContainerEngine,
     private val monitor: DesktopMonitor,
+    private val entry: DesktopEntry,
     private val operator: DesktopOperator,
     private val backups: DesktopBackups,
     private val params: ParamReader,
@@ -85,11 +86,11 @@ class DesktopService(
         }
         return excelOf(
             "远程桌面",
-            listOf("桌面名称", "状态", "主机名", "访问范围", "网页端口", "HTTPS 端口", "时区", "内存上限（MB）", "上游代理", "数据卷", "创建人", "创建时间", "备注"),
+            listOf("桌面名称", "状态", "主机名", "访问范围", "时区", "内存上限（MB）", "上游代理", "数据卷", "创建人", "创建时间", "备注"),
             rows.map { row ->
                 listOf(
                     row["name"], (runtime[numberAsLong(row["id"])]?.status ?: DesktopStatus.UNKNOWN).text, row["hostname"],
-                    if (row["lanAccess"] == true) "局域网" else "仅本机", row["httpPort"], row["httpsPort"], row["timezone"], row["memoryMb"],
+                    if (row["lanAccess"] == true) "局域网" else "仅本机", row["timezone"], row["memoryMb"],
                     if (row["proxyType"] == ProxyType.DIRECT) "直连" else "${row["proxyType"]}://${row["proxyHost"]}:${row["proxyPort"]}",
                     row["dataVolume"], row["createBy"], row["createTime"], row["remark"],
                 )
@@ -117,7 +118,6 @@ class DesktopService(
                 "timezone" to (latest?.timezone ?: "America/Los_Angeles"),
                 "scale" to (latest?.scale ?: 1),
                 "memoryMb" to params.int("desktop.memory.default", 6144),
-                "httpPort" to freePort(emptySet()),
                 "proxyType" to (latest?.proxyType ?: ProxyType.SOCKS5),
                 "proxyHost" to (latest?.proxyHost ?: params.text("desktop.proxy.host") ?: "host.docker.internal"),
                 "proxyPort" to (latest?.proxyPort ?: params.int("desktop.proxy.port", 7890)),
@@ -151,7 +151,6 @@ class DesktopService(
             row.keyringPassword = old.keyringPassword
         }
         DesktopRules.merge(row, request)
-        if (request.httpPort == null) row.httpPort = freePort(setOfNotNull(row.httpsPort))
         DesktopRules.validate(row)
         val image = monitor.desktopImage()
         if (!engineCall { monitor.isDesktopImage(image) }) throw BusinessException("本机没有桌面镜像 $image，请先在项目目录执行 docker build -t $image desktop")
@@ -251,9 +250,7 @@ class DesktopService(
         return mapOf(
             "loginUser" to instance.loginUser,
             "loginPassword" to instance.loginPassword,
-            "httpPort" to instance.httpPort,
-            "httpsPort" to instance.httpsPort,
-            "lanAccess" to instance.lanAccess,
+            "endpoint" to engineCall { entry.endpoint(instance, monitor.containersOf(instance).gateway) },
         )
     }
 
@@ -310,10 +307,6 @@ class DesktopService(
     internal fun requireUnique(row: DesktopInstance) {
         for (other in mapper.selectAll().filter { it.id != row.id }) {
             if (other.instanceName.equals(row.instanceName, ignoreCase = true)) throw BusinessException("桌面名称已存在")
-            val taken = setOfNotNull(other.httpPort, other.httpsPort)
-            setOfNotNull(row.httpPort, row.httpsPort).firstOrNull { it in taken }?.let {
-                throw BusinessException("端口 $it 已分配给「${other.instanceName}」")
-            }
             if (other.dataVolume == row.dataVolume) throw BusinessException("数据卷 ${row.dataVolume} 已被「${other.instanceName}」使用，两台桌面不能共用")
         }
     }
@@ -325,12 +318,6 @@ class DesktopService(
         val volumes = engineCall { engine.volumes() }
         // 同一个数据卷可能先后用于多台桌面，只取最近的一台；只移出管理的桌面，容器还在使用它的数据
         return deleted.filter { it.dataVolume in volumes }.distinctBy { it.dataVolume }.filter { engineCall { monitor.containersOf(it) }.all.isEmpty() }
-    }
-
-    private fun freePort(reserved: Set<Int>): Int {
-        val taken = mapper.selectAll().flatMap { listOfNotNull(it.httpPort, it.httpsPort) }.toSet() + engineCall { engine.publishedPorts() } + reserved
-        val start = params.int("desktop.port.start", 3100).coerceIn(1024, 65_000)
-        return (start..65_535).firstOrNull { it !in taken } ?: throw BusinessException("没有可用端口，请调整参数 desktop.port.start")
     }
 
     companion object {

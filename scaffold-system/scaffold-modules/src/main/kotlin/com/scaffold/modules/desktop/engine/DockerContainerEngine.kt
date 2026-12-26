@@ -13,15 +13,12 @@ import com.github.dockerjava.api.model.Capability
 import com.github.dockerjava.api.model.Device
 import com.github.dockerjava.api.model.Event
 import com.github.dockerjava.api.model.EventType
-import com.github.dockerjava.api.model.ExposedPort
 import com.github.dockerjava.api.model.Frame
 import com.github.dockerjava.api.model.HealthCheck
 import com.github.dockerjava.api.model.HostConfig
 import com.github.dockerjava.api.model.LogConfig
 import com.github.dockerjava.api.model.Mount
 import com.github.dockerjava.api.model.MountType
-import com.github.dockerjava.api.model.PortBinding
-import com.github.dockerjava.api.model.Ports
 import com.github.dockerjava.api.model.PullResponseItem
 import com.github.dockerjava.api.model.RestartPolicy
 import com.github.dockerjava.api.model.Statistics
@@ -137,14 +134,11 @@ class DockerContainerEngine(
                 val hostPort = binding.path("HostPort").asText("").toIntOrNull() ?: return@mapNotNull null
                 port.substringBefore('/').toInt() to PortMapping(binding.path("HostIp").asText(""), hostPort)
             }.toMap(),
+            networks = item.path("NetworkSettings").path("Networks").properties().map { it.key }.toSet(),
             mounts = item.path("Mounts").associate { mount ->
                 mount.path("Destination").asText() to mount.path("Name").asText("").ifEmpty { mount.path("Source").asText("") }
             },
         )
-    }
-
-    override fun publishedPorts(): Set<Int> = call("查询端口占用") {
-        client.listContainersCmd().exec().flatMap { it.ports.orEmpty().toList() }.mapNotNull { it.publicPort }.toSet()
     }
 
     override fun imageId(image: String): String? = call("查询镜像") {
@@ -196,9 +190,6 @@ class DockerContainerEngine(
             // Docker 默认不限制日志大小，长期运行会占满磁盘。不放进 ContainerSpec，避免已有桌面因此被提示需要重启
             .withLogConfig(LogConfig(LogConfig.LoggingType.JSON_FILE, mapOf("max-size" to "10m", "max-file" to "3")))
             .withMounts(spec.mounts.map(::mountOf))
-            .withPortBindings(spec.ports.map { (port, mapping) ->
-                PortBinding(Ports.Binding(mapping.hostIp, mapping.hostPort.toString()), ExposedPort.tcp(port))
-            })
         if (spec.capAdd.isNotEmpty()) host.withCapAdd(*spec.capAdd.map(Capability::valueOf).toTypedArray())
         if (spec.devices.isNotEmpty()) host.withDevices(spec.devices.map { Device("rwm", it, it) })
         if (spec.extraHosts.isNotEmpty()) host.withExtraHosts(*spec.extraHosts.toTypedArray())
@@ -213,7 +204,7 @@ class DockerContainerEngine(
             .withHostConfig(host)
             .withEnv(spec.env.map { (key, value) -> "$key=$value" })
             .withLabels(spec.labels)
-            .withExposedPorts(spec.ports.keys.map(ExposedPort::tcp))
+        if (spec.aliases.isNotEmpty()) command.withAliases(spec.aliases)
         spec.hostname?.let(command::withHostName)
         spec.entrypoint?.let { command.withEntrypoint(it) }
         spec.health?.let {
@@ -291,6 +282,25 @@ class DockerContainerEngine(
             client.removeNetworkCmd(name).exec()
         } catch (_: NotFoundException) {
             // 已删除
+        }
+    }
+
+    override fun connectNetwork(network: String, container: String): Unit = call("接入网络 $network") {
+        try {
+            client.connectToNetworkCmd().withNetworkId(network).withContainerId(container).exec()
+        } catch (ex: DockerException) {
+            // 启动桌面和定期检查可能同时接入
+            if ("already exists in network" !in ex.message.orEmpty()) throw ex
+        }
+    }
+
+    override fun disconnectNetwork(network: String, container: String): Unit = call("离开网络 $network") {
+        try {
+            client.disconnectFromNetworkCmd().withNetworkId(network).withContainerId(container).withForce(true).exec()
+        } catch (_: NotFoundException) {
+            // 网络或容器已删除
+        } catch (ex: DockerException) {
+            if ("is not connected to" !in ex.message.orEmpty()) throw ex
         }
     }
 

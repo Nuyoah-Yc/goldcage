@@ -6,7 +6,8 @@
 goldcage/
 ├─ compose.yaml                 容器编排（net 透明代理网关 + desktop 桌面）
 ├─ compose.dmi.yaml             DMI 硬件信息伪造覆盖层（按需自动启用）
-├─ compose.admin.yaml           网页管理后台的编排（数据库、Redis、后端、前端）
+├─ compose.admin.yaml           网页管理后台的编排（数据库、Redis、后端、前端、桌面入口）
+├─ entry/                       全部桌面共用的网页入口（nginx），按路径转发到各台桌面
 ├─ scaffold-system/             管理后台后端（Kotlin、Spring Boot），远程桌面模块在 scaffold-modules
 ├─ scaffold-vue/                管理后台前端（Vue 3），远程桌面页面在 src/modules/desktop
 ├─ LICENSE                      许可证：PolyForm Noncommercial 1.0.0（禁止商用）

@@ -115,15 +115,22 @@ class ComposeTests(unittest.TestCase):
                 self.assertEqual(env["SELKIES_WEBCAM_ON_START"], value or "false")
 
     def test_admin_console(self):
-        # 管理后台不依赖 .env；只有网页映射到宿主机，默认监听全部网卡；只有后端能访问 Docker。
+        # 管理后台不依赖 .env；对外只有后台网页和桌面入口两个端口，另有一个只监听本机的桌面入口；只有后端能访问 Docker。
         shutil.copyfile(ROOT / "compose.admin.yaml", self.directory / "compose.admin.yaml")
         result = subprocess.run(["docker", "compose", "-f", "compose.admin.yaml", "config", "--format", "json"],
                                 env=self.env, cwd=self.directory, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, "Admin Compose configuration failed")
-        services = json.loads(result.stdout)["services"]
-        published = [(name, port["host_ip"], port["published"], port["target"])
-                     for name, service in services.items() for port in service.get("ports", [])]
-        self.assertEqual(published, [("frontend", "0.0.0.0", "5173", 80)])
+        model = json.loads(result.stdout)
+        services = model["services"]
+        published = {(name, port["host_ip"], port["published"], port["target"])
+                     for name, service in services.items() for port in service.get("ports", [])}
+        self.assertEqual(published, {("frontend", "0.0.0.0", "5173", 80), ("entry", "0.0.0.0", "5443", 8443),
+                                     ("entry", "127.0.0.1", "5444", 8080)})
+        # 后端按标签找入口；入口不在后台的网络里，网络名要排在桌面网络前面。
+        self.assertEqual(services["entry"]["labels"]["goldcage.entry"], "goldcage-admin")
+        self.assertEqual(services["backend"]["environment"]["DESKTOP_ENTRY"], "goldcage-admin")
+        self.assertEqual(list(services["entry"]["networks"]), ["entry"])
+        self.assertLess(model["networks"]["entry"]["name"], "goldcage-")
         sockets = [name for name, service in services.items()
                    if any(volume["target"] == "/var/run/docker.sock" for volume in service.get("volumes", []))]
         self.assertEqual(sockets, ["backend"])

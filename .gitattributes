@@ -16,6 +16,7 @@ desktop/root/usr/local/bin/* text eol=lf
 desktop/root/etc/xdg/* text eol=lf
 proxy/resolv.conf text eol=lf
 security/* text eol=lf
+entry/* text eol=lf
 scaffold-system/Dockerfile text eol=lf
 scaffold-vue/docker/* text eol=lf
 scaffold-vue/Dockerfile text eol=lf

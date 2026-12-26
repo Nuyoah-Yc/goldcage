@@ -72,8 +72,8 @@ class DesktopApiTest {
         val id = create("name" to "设计组", "proxyPassword" to "upstream-secret", "proxyUsername" to "u")
 
         val row = row(id)
-        assertThat(row).containsEntry("name", "设计组").containsEntry("httpPort", 3100)
-            .containsEntry("lanAccess", false).containsEntry("hostAccess", false).containsEntry("proxyPasswordSet", true)
+        assertThat(row).containsEntry("name", "设计组").containsEntry("lanAccess", false)
+            .containsEntry("hostAccess", false).containsEntry("proxyPasswordSet", true)
         assertThat(row["hostname"] as String).matches("[a-z]+-[a-z]+")
         assertThat(row["dataVolume"] as String).startsWith("desktop_data_")
         assertThat(row.keys).noneMatch { it.contains("password", ignoreCase = true) && it != "proxyPasswordSet" }
@@ -83,18 +83,63 @@ class DesktopApiTest {
 
         val connection = dataOf(post("/api/desktop/instances/$id/connection").body)
         assertThat(connection["loginPassword"] as String).hasSize(24)
-        assertThat(connection).containsEntry("loginUser", "desktop").containsEntry("httpPort", 3100)
+        assertThat(connection).containsEntry("loginUser", "desktop")
+        assertThat(connection["endpoint"]).isEqualTo(mapOf("path" to "/${row["instanceKey"]}/", "localPort" to 5444, "lanPort" to null))
+    }
 
-        // 第二台自动避开已分配的端口
-        assertThat(row(create("name" to "研发组"))).containsEntry("httpPort", 3101)
+    // ── 统一入口 ──
+
+    /** 全部桌面共用入口的端口，用路径区分；访问范围重启后才变，地址以正在运行的容器为准。 */
+    @Test
+    fun desktopsShareOneEntryAndPublishNoPorts() {
+        val lan = create("name" to "局域网", "lanAccess" to true, "start" to true)
+        val local = create("name" to "仅本机", "start" to true)
+        await(lan, "running")
+        await(local, "running")
+
+        assertThat(managed()).hasSize(4).allMatch { it.ports.isEmpty() }
+        assertThat(engine.entry!!.networks).containsAll(engine.networks).hasSize(3)
+        assertThat(endpoint(lan)).isEqualTo(mapOf("path" to "/${row(lan)["instanceKey"]}/", "localPort" to 5444, "lanPort" to 5443))
+        assertThat(endpoint(local)).isEqualTo(mapOf("path" to "/${row(local)["instanceKey"]}/", "localPort" to 5444, "lanPort" to null))
+        assertThat(aliases(lan)).containsExactly("goldcage-${row(lan)["instanceKey"]}-lan")
+        assertThat(aliases(local)).isEmpty()
+
+        assertThat(update(local, "lanAccess" to true)).isTrue()
+        assertThat(endpoint(local)).containsEntry("lanPort", null)
+        operate(local, "restart")
+        await(local, "running")
+        assertThat(endpoint(local)).containsEntry("lanPort", 5443)
+        assertThat(aliases(local)).hasSize(1)
+
+        remove(lan)
+        awaitGone(lan)
+        assertThat(engine.networks).hasSize(1)
+        assertThat(engine.entry!!.networks).containsAll(engine.networks).hasSize(2)
     }
 
     @Test
-    fun conflictingOrInvalidConfigurationIsRejected() {
-        val id = create("name" to "甲", "httpPort" to 3200, "httpsPort" to 3201)
+    fun entryIsReconnectedAfterItIsRecreated() {
+        val id = create("name" to "入口重建", "start" to true)
+        await(id, "running")
+        assertThat(runtime(id)["warning"]).isNull()
 
-        assertRejected(body("name" to "甲"), "名称已存在")
-        assertRejected(body("name" to "乙", "httpPort" to 3201), "端口 3201 已分配给「甲」")
+        // 没有入口时桌面照常运行，只是提醒打不开
+        engine.entry = null
+        awaitUntil { runtime(id)["warning"]?.toString().orEmpty().contains("入口") }
+        assertThat(statusOf(id)).isEqualTo("running")
+
+        engine.entry = engine.newEntry()
+        awaitUntil { runtime(id)["warning"] == null }
+        assertThat(engine.entry!!.networks).containsAll(engine.networks)
+    }
+
+    // ── 配置校验 ──
+
+    @Test
+    fun conflictingOrInvalidConfigurationIsRejected() {
+        val id = create("name" to "甲")
+
+        assertRejected(body("name" to "甲", "remark" to "重名"), "名称已存在")
         assertRejected(body("name" to "乙", "retained" to id), "保留的数据不存在")
         assertRejected(body("name" to "乙", "loginPassword" to "short"), "登录密码")
         assertRejected(body(), "名称不能为空")
@@ -114,13 +159,13 @@ class DesktopApiTest {
     }
 
     @Test
-    fun deletedNamesAndPortsCanBeUsedAgain() {
-        val id = create("name" to "临时", "httpPort" to 3300)
+    fun deletedNamesCanBeUsedAgain() {
+        val id = create("name" to "临时")
         remove(id)
         awaitGone(id)
 
         // 内容完全相同会被防重复提交拦下，所以带上备注
-        assertThat(create("name" to "临时", "httpPort" to 3300, "remark" to "重建")).isNotEqualTo(id)
+        assertThat(create("name" to "临时", "remark" to "重建")).isNotEqualTo(id)
     }
 
     // ── 启动、停止、重启 ──
@@ -465,13 +510,16 @@ class DesktopApiTest {
         val id = (dataOf(post("/api/desktop/adoption", mapOf("project" to "legacy", "name" to "原来的桌面")).body)["id"] as Number).toLong()
 
         assertThat(engine.containers).isEqualTo(before)
-        assertThat(row(id)).containsEntry("hostname", "nina-desktop").containsEntry("httpsPort", 3001).containsEntry("proxyPort", 17890)
+        assertThat(row(id)).containsEntry("hostname", "nina-desktop").containsEntry("lanAccess", true).containsEntry("proxyPort", 17890)
             .containsEntry("dataVolume", "desktop_config").containsEntry("memoryMb", 16384).containsEntry("microphone", true).containsEntry("hostAccess", true)
         assertThat(dataOf(post("/api/desktop/instances/$id/connection").body)).containsEntry("loginPassword", "legacy-password-0001")
-        assertThat(runtime(id)).containsEntry("status", "running").containsEntry("pendingRestart", false)
+        assertThat(runtime(id)).containsEntry("status", "running").containsEntry("pendingRestart", false).containsEntry("warning", null)
+        // 重建前仍用原来的端口，入口不去碰它的网络
+        assertThat(endpoint(id)).isEqualTo(mapOf("path" to "/", "localPort" to 3000, "lanPort" to 3001))
+        assertThat(engine.entry!!.networks).hasSize(1)
         assertThat(listDataOf(restTemplate.getJson("/api/desktop/adoption", admin).body)).isEmpty()
 
-        // 改配置并重启后按数据库重建，数据卷、端口和钥匙环口令都沿用，其余目录合并进来
+        // 改配置并重启后按数据库重建，改用统一入口；数据卷和钥匙环口令都沿用，其余目录合并进来
         engine.volumes += mapOf("desktop_config" to "登录状态", "legacy_scratch-code" to "代码")
         update(id, "memoryMb" to 8192)
         operate(id, "restart")
@@ -481,7 +529,8 @@ class DesktopApiTest {
         assertThat(desktop.mounts).isEqualTo(mapOf("/config" to "desktop_config"))
         assertThat(engine.volumes["desktop_config"]).isEqualTo("登录状态+代码")
         assertThat(engine.specs[desktop.id]!!.files.single().content).isEqualTo("legacy-keyring")
-        assertThat(managed().single { it.name.endsWith("gateway") }.ports[3000]).isEqualTo(PortMapping("0.0.0.0", 3000))
+        assertThat(managed().single { it.name.endsWith("gateway") }.ports).isEmpty()
+        assertThat(endpoint(id)).containsEntry("path", "/${row(id)["instanceKey"]}/").containsEntry("lanPort", 5443)
         assertThat(row(id)["composeProject"]).isNull()
     }
 
@@ -660,6 +709,13 @@ class DesktopApiTest {
 
     private fun runtime(id: Long): JsonMap =
         mapList(dataOf(restTemplate.getJson("/api/desktop/runtime", admin).body)["instances"]).single { idIn(it) == id }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun endpoint(id: Long): JsonMap = runtime(id)["endpoint"] as JsonMap
+
+    /** 局域网入口按别名查找桌面。 */
+    private fun aliases(id: Long): List<String> =
+        engine.specs.getValue(managed().single { it.name == "goldcage-${row(id)["instanceKey"]}-gateway" }.id).aliases
 
     private fun count(): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM desktop_instance WHERE deleted = 0", Int::class.java)!!
 

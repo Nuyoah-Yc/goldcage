@@ -34,8 +34,6 @@ class DesktopInstance {
     var memoryMb: Int = 0
     var cpuLimit: BigDecimal? = null
     var lanAccess: Boolean = false
-    var httpPort: Int = 0
-    var httpsPort: Int? = null
     var allowedOrigins: String? = null
     var loginUser: String = "desktop"
     var loginPassword: String = ""

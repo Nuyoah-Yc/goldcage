@@ -20,14 +20,14 @@ const TABS = [{ label: '基本设置', value: 'basic' as Tab }, { label: '访问
 const PROXIES = [{ label: 'SOCKS5', value: 'socks5' as ProxyType }, { label: 'HTTP', value: 'http' as ProxyType }, { label: '直连', value: 'direct' as ProxyType }]
 const SCOPES = [
   { label: '仅本机', value: 'local', desc: '只能在运行 Docker 的这台电脑上打开。' },
-  { label: '局域网', value: 'lan', desc: '同一网络的其他设备也能打开，建议同时设置 HTTPS 端口。' },
+  { label: '局域网', value: 'lan', desc: '同一网络的其他设备也能用 HTTPS 打开。证书是自签名的，浏览器首次会提示不安全，确认后继续即可。' },
 ]
 const SCALES = [{ label: '1 倍 · 普通屏', value: 1 }, { label: '2 倍 · 高分屏', value: 2 }]
 
 const emptyForm = () => ({
   name: '', remark: '', hostname: '', timezone: '', pageTitle: 'Desktop', scale: 1,
   memoryGb: 6 as number | null, cpuLimit: null as number | null,
-  scope: 'local', httpPort: null as number | null, httpsPort: null as number | null, allowedOrigins: '',
+  scope: 'local', allowedOrigins: '',
   loginUser: 'desktop', loginPassword: '',
   proxyType: 'socks5' as ProxyType, proxyHost: '', proxyPort: null as number | null, proxyUsername: '', proxyPassword: '',
   clearProxyPassword: false, hostAccess: false, microphone: false, webcam: false,
@@ -63,7 +63,7 @@ watch(() => props.open, async (open) => {
   if (row) {
     Object.assign(form, {
       name: row.name, remark: row.remark ?? '', hostname: row.hostname, timezone: row.timezone, pageTitle: row.pageTitle, scale: row.scale,
-      memoryGb: row.memoryMb / 1024, cpuLimit: row.cpuLimit, scope: row.lanAccess ? 'lan' : 'local', httpPort: row.httpPort, httpsPort: row.httpsPort,
+      memoryGb: row.memoryMb / 1024, cpuLimit: row.cpuLimit, scope: row.lanAccess ? 'lan' : 'local',
       allowedOrigins: row.allowedOrigins ?? '', loginUser: row.loginUser, proxyType: row.proxyType, proxyHost: row.proxyHost ?? '', proxyPort: row.proxyPort,
       proxyUsername: row.proxyUsername ?? '', hostAccess: row.hostAccess, microphone: row.microphone, webcam: row.webcam,
     })
@@ -85,11 +85,10 @@ const range = (min: number, max: number, message: string): Rule => (value) => {
   const number = Number(value)
   return Number.isFinite(number) && number >= min && number <= max ? undefined : message
 }
-const port = (label: string): Rule => value => (value !== null && !Number.isInteger(value) ? `${label}应为整数` : range(1024, 65535, `${label}要在 1024 到 65535 之间`)(value))
 const whenProxied = (rule: Rule): Rule => value => (form.proxyType === 'direct' ? undefined : rule(value))
 
 const TAB_OF: Partial<Record<keyof Form, Tab>> = {
-  httpPort: 'network', httpsPort: 'network', allowedOrigins: 'network', proxyHost: 'network', proxyPort: 'network',
+  allowedOrigins: 'network', proxyHost: 'network', proxyPort: 'network',
   pageTitle: 'display',
 }
 
@@ -102,8 +101,6 @@ function check() {
     cpuLimit: [range(0.5, 512, 'CPU 上限不能低于 0.5 核')],
     loginUser: [required('请输入登录账号'), pattern(/^[A-Za-z0-9._-]{1,32}$/, '只能使用英文字母、数字和 . _ -')],
     loginPassword: [pattern(/^[A-Za-z0-9._~-]{16,128}$/, '至少 16 位，只能使用英文字母、数字和 . _ ~ -')],
-    httpPort: [required('请输入网页端口'), port('网页端口')],
-    httpsPort: [port('HTTPS 端口'), value => (value && value === form.httpPort ? '不能与网页端口相同' : undefined)],
     proxyHost: [whenProxied(required('请输入代理地址')), whenProxied(pattern(/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/, '填写 IP 或域名，不带协议和端口'))],
     proxyPort: [whenProxied(required('请输入代理端口')), whenProxied(range(1, 65535, '端口要在 1 到 65535 之间'))],
     pageTitle: [required('请输入页面标题')],
@@ -115,15 +112,13 @@ function check() {
 }
 
 function payload(): DesktopWriteRequest {
-  const { memoryGb, scope, clearProxyPassword, apply, retained, proxyPassword, cpuLimit, httpPort, httpsPort, proxyPort, proxyHost, ...rest } = form
+  const { memoryGb, scope, clearProxyPassword, apply, retained, proxyPassword, cpuLimit, proxyPort, proxyHost, ...rest } = form
   const direct = form.proxyType === 'direct'
   return {
     ...rest,
     memoryMb: Math.round(Number(memoryGb) * 1024),
     cpuLimit: cpuLimit ?? 0,
     lanAccess: scope === 'lan',
-    httpPort: httpPort ?? undefined,
-    httpsPort: httpsPort ?? 0,
     proxyHost: direct ? undefined : proxyHost,
     proxyPort: direct ? undefined : proxyPort ?? undefined,
     // 不修改时不传，后端保持原密码
@@ -203,12 +198,6 @@ async function submit() {
     <template v-else-if="tab === 'network'">
       <Field label="谁可以打开" group span>
         <RadioGroup v-model="form.scope" :options="SCOPES" />
-      </Field>
-      <Field label="网页端口" required :error="errors.httpPort">
-        <TextInput v-model="form.httpPort" type="number" :invalid="!!errors.httpPort" />
-      </Field>
-      <Field label="HTTPS 端口" :error="errors.httpsPort" hint="局域网设备需要 HTTPS 才能用剪贴板和麦克风">
-        <TextInput v-model="form.httpsPort" type="number" placeholder="不开放" :invalid="!!errors.httpsPort" />
       </Field>
       <Field label="上网方式" group span :hint="form.proxyType === 'direct' ? '桌面直接使用本机网络，网站会看到本机的公网 IP。' : '桌面的全部流量都经过这个代理。'">
         <Segmented v-model="form.proxyType" label="代理类型" :options="PROXIES" />

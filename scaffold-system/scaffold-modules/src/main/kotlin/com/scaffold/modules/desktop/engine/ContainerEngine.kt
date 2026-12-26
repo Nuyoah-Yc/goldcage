@@ -25,6 +25,7 @@ data class EngineInfo(val version: String, val cpus: Int, val memoryBytes: Long)
  * @property state 运行状态：created、running、restarting、paused、exited、dead
  * @property health 健康检查结果：starting、healthy、unhealthy；未配置健康检查时为 null
  * @property ports 端口映射，键为容器端口
+ * @property networks 已接入的网络名称
  * @property mounts 挂载，键为容器内路径，值为数据卷名或宿主机路径
  */
 data class ContainerSnapshot(
@@ -44,6 +45,7 @@ data class ContainerSnapshot(
     val env: Map<String, String> = emptyMap(),
     val labels: Map<String, String> = emptyMap(),
     val ports: Map<Int, PortMapping> = emptyMap(),
+    val networks: Set<String> = emptySet(),
     val mounts: Map<String, String> = emptyMap(),
 ) {
     val running: Boolean get() = state == "running"
@@ -65,7 +67,7 @@ data class ContainerFile(val path: String, val content: String, val mode: Int = 
 
 data class HealthSpec(val test: List<String>, val interval: Duration, val timeout: Duration, val retries: Int, val startPeriod: Duration = Duration.ZERO)
 
-/** 创建容器所需的全部参数，也用来计算配置摘要。 */
+/** 创建容器所需的全部参数，也用来计算配置摘要；[aliases] 是容器在所属网络里的别名。 */
 data class ContainerSpec(
     val name: String,
     val image: String,
@@ -74,10 +76,10 @@ data class ContainerSpec(
     val env: Map<String, String> = emptyMap(),
     val labels: Map<String, String> = emptyMap(),
     val networkMode: String,
+    val aliases: List<String> = emptyList(),
     val capAdd: List<String> = emptyList(),
     val devices: List<String> = emptyList(),
     val extraHosts: List<String> = emptyList(),
-    val ports: Map<Int, PortMapping> = emptyMap(),
     val mounts: List<MountSpec> = emptyList(),
     val tmpfs: Map<String, String> = emptyMap(),
     val shmBytes: Long? = null,
@@ -115,9 +117,6 @@ interface ContainerEngine {
     /** 列出带有指定标签的容器（含已停止的），值为 null 时只要求标签存在。 */
     fun list(labels: Map<String, String?>): List<ContainerSnapshot>
 
-    /** 本机所有容器正在占用的宿主机端口。 */
-    fun publishedPorts(): Set<Int>
-
     /** 本机镜像 ID；没有该镜像时为 null。 */
     fun imageId(image: String): String?
 
@@ -141,6 +140,12 @@ interface ContainerEngine {
 
     /** 删除网络；不存在时不报错。 */
     fun removeNetwork(name: String)
+
+    /** 把已有的容器接入网络，不影响它现有的连接；已接入时不报错。 */
+    fun connectNetwork(network: String, container: String)
+
+    /** 让容器离开网络；没有接入时不报错。 */
+    fun disconnectNetwork(network: String, container: String)
 
     /** 本机全部数据卷的名称。 */
     fun volumes(): Set<String>

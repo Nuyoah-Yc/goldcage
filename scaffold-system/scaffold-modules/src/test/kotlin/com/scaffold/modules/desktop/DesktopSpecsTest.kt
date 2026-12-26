@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.scaffold.modules.desktop.domain.DesktopInstance
 import com.scaffold.modules.desktop.domain.ProxyType
-import com.scaffold.modules.desktop.engine.PortMapping
 import com.scaffold.modules.desktop.service.DesktopSpecs
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -19,11 +18,26 @@ class DesktopSpecsTest {
     private val specs = DesktopSpecs()
 
     @Test
-    fun loopbackDesktopsAreOnlyPublishedOnTheHostItself() {
-        val spec = specs.gateway(sampleInstance().apply { httpsPort = 3443 }, "gateway:1")
+    fun onlyLanDesktopsCanBeFoundByTheLanEntry() {
+        val local = specs.gateway(sampleInstance(), "gateway:1")
+        val lan = specs.gateway(sampleInstance().apply { lanAccess = true }, "gateway:1")
 
-        assertThat(spec.ports).isEqualTo(mapOf(3000 to PortMapping("127.0.0.1", 3100), 3001 to PortMapping("127.0.0.1", 3443)))
-        assertThat(specs.gateway(sampleInstance().apply { lanAccess = true }, "gateway:1").ports).isEqualTo(mapOf(3000 to PortMapping("0.0.0.0", 3100)))
+        assertThat(local.aliases).isEmpty()
+        assertThat(local.labels).containsEntry("goldcage.desktop.scope", "local")
+        assertThat(lan.aliases).containsExactly("goldcage-0123456789ab-lan")
+        assertThat(lan.labels).containsEntry("goldcage.desktop.scope", "lan")
+        assertThat(lan.networkMode).isEqualTo(local.networkMode).isEqualTo("goldcage-0123456789ab")
+    }
+
+    /** 入口的配置按名称查找桌面，两边的写法必须一致。 */
+    @Test
+    fun entryConfigurationMatchesTheContainerNames() {
+        val project = Path.of("../../entry")
+        assumeTrue(Files.exists(project), "单独检出后端时没有入口的配置")
+
+        assertThat(Files.readString(project.resolve("desktop.inc"))).contains("proxy_pass http://goldcage-\$key-\$scope:3000;")
+        assertThat(Files.readString(project.resolve("nginx.conf"))).contains("set \$scope lan;", "set \$scope gateway;")
+        assertThat(specs.gateway(sampleInstance(), "gateway:1").name).isEqualTo("goldcage-0123456789ab-gateway")
     }
 
     @Test
@@ -33,7 +47,6 @@ class DesktopSpecsTest {
         assertThat(spec.networkMode).isEqualTo("container:gateway-id")
         assertThat(spec.capAdd).isEmpty()
         assertThat(spec.devices).isEmpty()
-        assertThat(spec.ports).isEmpty()
         assertThat(spec.securityOpts.single()).startsWith("seccomp={").doesNotContain("\n")
         assertThat(spec.memoryBytes).isEqualTo(6144L * 1024 * 1024)
         assertThat(spec.nanoCpus).isEqualTo(1_500_000_000)
@@ -43,12 +56,11 @@ class DesktopSpecsTest {
     }
 
     @Test
-    fun originsFollowTheListeningScope() {
-        fun origins(change: DesktopInstance.() -> Unit) = specs.desktop(sampleInstance().apply(change), "desktop:1", "g", false).env["SELKIES_ALLOWED_ORIGINS"]
+    fun desktopIsServedUnderItsOwnPathAndChecksTheOrigin() {
+        fun env(change: DesktopInstance.() -> Unit) = specs.desktop(sampleInstance().apply(change), "desktop:1", "g", false).env
 
-        assertThat(origins { }).isEqualTo("http://127.0.0.1:3100,http://localhost:3100")
-        assertThat(origins { lanAccess = true }).isEmpty()
-        assertThat(origins { allowedOrigins = "https://desk.example.com" }).isEqualTo("https://desk.example.com")
+        assertThat(env { }).containsEntry("SUBFOLDER", "/0123456789ab/").containsEntry("SELKIES_ALLOWED_ORIGINS", "")
+        assertThat(env { allowedOrigins = "https://desk.example.com" }).containsEntry("SELKIES_ALLOWED_ORIGINS", "https://desk.example.com")
     }
 
     @Test
@@ -96,7 +108,7 @@ class DesktopSpecsTest {
         val base = specs.fingerprint(sampleInstance(), "desktop:1", "gateway:1")
 
         assertThat(specs.fingerprint(sampleInstance().apply { remark = "改备注"; instanceName = "改名" }, "desktop:1", "gateway:1")).isEqualTo(base)
-        val changes = listOf<DesktopInstance.() -> Unit>({ memoryMb = 8192 }, { httpPort = 3200 }, { proxyPort = 1080 }, { loginPassword = "another-password-01" }, { hostAccess = true })
+        val changes = listOf<DesktopInstance.() -> Unit>({ memoryMb = 8192 }, { lanAccess = true }, { proxyPort = 1080 }, { loginPassword = "another-password-01" }, { hostAccess = true })
         assertThat(changes.map { specs.fingerprint(sampleInstance().apply(it), "desktop:1", "gateway:1") } +
             specs.fingerprint(sampleInstance(), "desktop:1", "gateway:2") + specs.fingerprint(sampleInstance(), "desktop:2", "gateway:1"))
             .doesNotContain(base).doesNotHaveDuplicates()

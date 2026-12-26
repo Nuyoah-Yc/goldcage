@@ -40,6 +40,10 @@ class FakeContainerEngine : ContainerEngine {
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val sequence = AtomicInteger()
 
+    /** 全部桌面共用的网页入口，由 compose.admin.yaml 启动，不算桌面的容器；为空表示没有启动。 */
+    @Volatile
+    var entry: ContainerSnapshot? = newEntry()
+
     /** 容器启动后的健康状态；设为 starting 可以让启动停在等待阶段。 */
     @Volatile
     var healthAfterStart = "healthy"
@@ -64,6 +68,7 @@ class FakeContainerEngine : ContainerEngine {
         files.clear()
         networks.clear()
         removedVolumes.clear()
+        entry = newEntry()
         volumes.clear()
         helpers.clear()
         beforeArchive = {}
@@ -78,6 +83,11 @@ class FakeContainerEngine : ContainerEngine {
         containers[container.id] = container
     }
 
+    fun newEntry() = ContainerSnapshot(
+        id = "entry-${sequence.incrementAndGet()}", name = "goldcage-admin-entry-1", image = "goldcage-admin-entry:1", imageId = "sha256:entry", state = "running",
+        labels = mapOf("goldcage.entry" to "goldcage-admin"), networks = setOf("desktop-entry-goldcage-admin"),
+    )
+
     private fun changed() = listeners.forEach { it() }
 
     private fun requireAvailable() {
@@ -91,12 +101,7 @@ class FakeContainerEngine : ContainerEngine {
 
     override fun list(labels: Map<String, String?>): List<ContainerSnapshot> {
         requireAvailable()
-        return containers.values.filter { item -> labels.all { (key, value) -> item.labels.containsKey(key) && (value == null || item.labels[key] == value) } }
-    }
-
-    override fun publishedPorts(): Set<Int> {
-        requireAvailable()
-        return containers.values.filter { it.running }.flatMap { it.ports.values }.map { it.hostPort }.toSet()
+        return (containers.values + listOfNotNull(entry)).filter { item -> labels.all { (key, value) -> item.labels.containsKey(key) && (value == null || item.labels[key] == value) } }
     }
 
     override fun imageId(image: String): String? {
@@ -129,7 +134,7 @@ class FakeContainerEngine : ContainerEngine {
         containers[id] = ContainerSnapshot(
             id = id, name = spec.name, image = spec.image, imageId = imageId(spec.image).orEmpty(), state = "created",
             hostname = spec.hostname.orEmpty(), networkMode = spec.networkMode, memoryBytes = spec.memoryBytes ?: 0, nanoCpus = spec.nanoCpus ?: 0,
-            env = spec.env, labels = imageLabels(spec.image) + spec.labels, ports = spec.ports, mounts = spec.mounts.associate { it.target to it.source },
+            env = spec.env, labels = imageLabels(spec.image) + spec.labels, mounts = spec.mounts.associate { it.target to it.source },
         )
         changed()
         return id
@@ -156,8 +161,22 @@ class FakeContainerEngine : ContainerEngine {
         networks += name
     }
 
+    /** 与 Docker 一致：还有容器连着的网络不能删除。 */
     override fun removeNetwork(name: String) {
+        if (name in entry?.networks.orEmpty()) throw EngineException("删除网络失败：network $name has active endpoints")
         networks -= name
+    }
+
+    @Synchronized
+    override fun connectNetwork(network: String, container: String) {
+        if (network !in networks) throw EngineException("接入网络失败：network $network not found")
+        entry = entry?.takeIf { it.id == container }?.let { it.copy(networks = it.networks + network) } ?: entry
+        changed()
+    }
+
+    @Synchronized
+    override fun disconnectNetwork(network: String, container: String) {
+        entry = entry?.takeIf { it.id == container }?.let { it.copy(networks = it.networks - network) } ?: entry
     }
 
     override fun removeVolume(name: String) {

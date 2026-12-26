@@ -1,7 +1,7 @@
 import { reactive } from 'vue'
 import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
-import { desktopApi, type DesktopAction, type DesktopRow } from './api'
+import { desktopApi, type DesktopAction, type DesktopRow, type RuntimeView } from './api'
 import { desktopAddress, withLogin } from './utils/address'
 
 const ACTION_TEXT: Record<DesktopAction, string> = { start: '启动', stop: '停止', restart: '重启' }
@@ -51,9 +51,9 @@ export async function operateAll(rows: DesktopRow[], action: DesktopAction) {
 }
 
 /** 在新标签页打开桌面并自动登录 */
-export async function openDesktop(row: DesktopRow) {
-  const address = desktopAddress(row, window.location.hostname)
-  if (!address.reachable) return pushToast(address.reason!, 'info')
+export async function openDesktop(row: DesktopRow, runtime: RuntimeView | null) {
+  const known = runtime?.endpoint && desktopAddress(runtime.endpoint, window.location.hostname)
+  if (known && !known.reachable) return pushToast(known.reason!, 'info')
   // 先同步打开空白页，等接口返回后再打开会被浏览器当成弹窗拦截
   const tab = window.open('about:blank', '_blank')
   if (!tab) return pushToast('浏览器拦截了新标签页，请允许本站弹出窗口', 'danger')
@@ -61,7 +61,12 @@ export async function openDesktop(row: DesktopRow) {
   tab.opener = null
   try {
     const connection = await desktopApi.connection(row.id)
-    tab.location.href = withLogin(desktopAddress(connection, window.location.hostname).url, connection.loginUser, connection.loginPassword)
+    const address = desktopAddress(connection.endpoint, window.location.hostname)
+    if (!address.reachable) {
+      tab.close()
+      return pushToast(address.reason!, 'info')
+    }
+    tab.location.href = withLogin(address.url, connection.loginUser, connection.loginPassword)
   } catch (error) {
     tab.close()
     toastError(error, '打开桌面失败')
