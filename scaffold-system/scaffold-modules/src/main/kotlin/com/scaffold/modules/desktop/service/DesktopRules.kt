@@ -1,11 +1,16 @@
 package com.scaffold.modules.desktop.service
 
+import com.fasterxml.jackson.core.JsonProcessingException
+import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.scaffold.common.exception.BusinessException
 import com.scaffold.common.util.trimToNull
+import com.scaffold.modules.desktop.domain.DesktopHardware
 import com.scaffold.modules.desktop.domain.DesktopInstance
 import com.scaffold.modules.desktop.domain.DesktopWriteRequest
 import com.scaffold.modules.desktop.domain.ProxyType
 import com.scaffold.modules.desktop.engine.isVolumeName
+import com.scaffold.modules.desktop.mapper.HARDWARE_PREFIX
 import java.security.SecureRandom
 import java.time.ZoneId
 
@@ -13,6 +18,10 @@ import java.time.ZoneId
 object DesktopRules {
 
     private val random = SecureRandom()
+    private val json = jacksonObjectMapper()
+        .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+    private val HARDWARE_KEY = Regex("[a-z0-9][a-z0-9_-]{0,63}")
     private val HOSTNAME = Regex("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
     private val ZONE = Regex("[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*")
     private val LOGIN_USER = Regex("[A-Za-z0-9._-]{1,32}")
@@ -63,6 +72,54 @@ object DesktopRules {
         request.hostAccess?.let { row.hostAccess = it }
         request.microphone?.let { row.microphone = it }
         request.webcam?.let { row.webcam = it }
+        request.hardwareKey?.let { row.hardwareKey = trimToNull(it)?.lowercase() }
+    }
+
+    /** 只向桌面下发约定的字段。参数修改或删除后，启动前仍要重新校验。 */
+    fun hardwareConfig(row: DesktopInstance): String? {
+        val key = row.hardwareKey ?: return null
+        val text = row.hardwareJson ?: throw BusinessException("找不到硬件配置，请检查「参数配置」中的 $HARDWARE_PREFIX$key")
+        return parseHardware(text, key)
+    }
+
+    fun parseHardware(text: String, key: String): String {
+        require(HARDWARE_KEY.matches(key)) { "硬件配置标识应为 1 到 64 位字母、数字、下划线或短横线，首位须为字母或数字" }
+        require(text.length <= 8192) { "硬件配置不能超过 8192 个字符" }
+        val hardware = try {
+            json.readValue(text, DesktopHardware::class.java)
+        } catch (_: JsonProcessingException) {
+            null
+        } ?: throw BusinessException("请检查「参数配置」中的 $HARDWARE_PREFIX$key，硬件 JSON 格式错误")
+        return json.writeValueAsString(normalizeHardware(hardware))
+    }
+
+    private fun normalizeHardware(hw: DesktopHardware): DesktopHardware {
+        fun field(value: String, label: String): String {
+            require(value.isNotBlank() && value.length <= 128 && value.none { it.isISOControl() }) {
+                "$label 需要填写 1 到 128 个字符，不能包含换行或控制字符"
+            }
+            return value.trim()
+        }
+        fun models(values: List<String?>, label: String): List<String> {
+            require(values.size <= 16) { "$label 最多填写 16 项" }
+            return values.map { field(it.orEmpty(), label) }
+        }
+        require(hw.cpuCores in 1..256) { "CPU 物理核心数应为 1 到 256" }
+        require(hw.threadsPerCore in 1..2) { "每个核心的线程数只能是 1 或 2" }
+        hw.logicalProcessors?.let { require(it in hw.cpuCores..(hw.cpuCores * hw.threadsPerCore)) { "逻辑处理器数量与物理核心数不符" } }
+        hw.memoryMb?.let { require(it > 0) { "内存容量必须为正整数" } }
+        require(hw.diskSizeGb in 1..1_048_576) { "硬盘容量应为 1 到 1048576 GiB" }
+        return hw.copy(
+            cpuModel = field(hw.cpuModel, "CPU 型号"),
+            diskModel = field(hw.diskModel, "硬盘型号"),
+            diskSerial = hw.diskSerial?.takeIf { it.isNotEmpty() }?.let { field(it, "硬盘序列号") },
+            boardVendor = field(hw.boardVendor, "主板厂商"),
+            boardName = field(hw.boardName, "主板型号"),
+            boardSerial = hw.boardSerial?.takeIf { it.isNotEmpty() }?.let { field(it, "主板序列号") },
+            networkAdapters = models(hw.networkAdapters, "网卡型号"),
+            monitors = models(hw.monitors, "显示器型号"),
+            gpuModels = models(hw.gpuModels, "显卡型号"),
+        )
     }
 
     /** 容器里的 127.0.0.1 是容器自己；用户填本机地址时换成宿主机的别名。 */
@@ -78,6 +135,7 @@ object DesktopRules {
     }
 
     fun validate(row: DesktopInstance) {
+        row.hardwareKey?.let { require(HARDWARE_KEY.matches(it)) { "硬件配置标识限 1 到 64 位英文字母、数字、下划线或短横线，首位须为字母或数字" } }
         require(row.instanceName.isNotEmpty()) { "桌面名称不能为空" }
         require(row.instanceName.length <= 50) { "桌面名称不能超过 50 个字符" }
         require((row.remark?.length ?: 0) <= 500) { "备注不能超过 500 个字符" }

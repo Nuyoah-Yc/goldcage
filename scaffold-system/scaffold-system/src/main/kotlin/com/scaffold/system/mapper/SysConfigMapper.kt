@@ -60,6 +60,9 @@ interface SysConfigMapper {
     @Select("SELECT config_value FROM sys_config WHERE lower(config_key) = lower(#{key})")
     fun selectConfigValue(@Param("key") key: String): String?
 
+    @Select("SELECT config_key FROM sys_config WHERE id = #{id}")
+    fun selectConfigKey(@Param("id") id: Long): String?
+
     @Select(
         """
         <script>

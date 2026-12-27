@@ -13,3 +13,8 @@ fun interface ParamReader {
     fun boolean(key: String, defaultValue: Boolean): Boolean =
         text(key)?.lowercase()?.toBooleanStrictOrNull() ?: defaultValue
 }
+
+/** 业务模块可校验自己使用的参数。value 为 null 表示删除。 */
+fun interface ParamValidator {
+    fun validate(key: String, value: String?)
+}

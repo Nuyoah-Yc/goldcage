@@ -3,6 +3,8 @@
 .env.local
 .env.tmp.*
 .runtime/
+/hardware*.json
+/tools/hardware/__pycache__/
 proxy/sing-box.json
 compose.override.yaml
 compose.override.yml

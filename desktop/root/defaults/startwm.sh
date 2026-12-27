@@ -22,6 +22,14 @@ for p in "${parts[@]}"; do
 done
 export PATH="$clean"
 
+# 即使桌面启动器重置了环境，图形程序也能通过固定路径找到后台配置。
+if [[ -r /etc/goldcage/hardware.json && -d /run/goldcage-hardware ]]; then
+  export GOLDCAGE_HARDWARE_FILE=/etc/goldcage/hardware.json
+  export GOLDCAGE_HARDWARE_ROOT=/run/goldcage-hardware
+else
+  unset GOLDCAGE_HARDWARE_FILE GOLDCAGE_HARDWARE_ROOT
+fi
+
 # 注销后 Selkies 会重新运行本脚本。Plasma 靠 systemd 收尾，容器里没有，上一个会话的组件会留下来，
 # 变成两套面板和快捷键服务。这里只清 Plasma 自己的组件和它的会话总线，不动 tmux 等用户后台任务。
 # 进程名按内核的 15 个字符截断。

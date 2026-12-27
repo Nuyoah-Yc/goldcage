@@ -46,6 +46,9 @@ class DesktopInstance {
     var hostAccess: Boolean = false
     var microphone: Boolean = false
     var webcam: Boolean = false
+    var hardwareKey: String? = null
+    /** 按标识关联读取的参数值，随本次容器创建使用，不写回桌面表。 */
+    var hardwareJson: String? = null
     var dataVolume: String = ""
     var importSources: String? = null
     var composeProject: String? = null

@@ -154,6 +154,17 @@ class DesktopMonitor(
     /** 只允许本项目构建的镜像：其他镜像没有登录保护和隔离设置。 */
     fun isDesktopImage(image: LocalImage?): Boolean = image?.labels?.get(IMAGE_LABEL) == IMAGE_TITLE
 
+    /** 启动 [instance] 要用的镜像。停止或移除旧容器前必须先调用，否则桌面关掉后起不来。 */
+    fun requireDesktopImage(instance: DesktopInstance): LocalImage {
+        val name = desktopImage()
+        val image = engine.image(name) ?: throw EngineException("本机没有桌面镜像 $name，请先在项目目录执行 docker build -t $name desktop")
+        if (!isDesktopImage(image)) throw EngineException("$name 不是本项目构建的桌面镜像，请检查参数 $PARAM_DESKTOP_IMAGE")
+        if (instance.hardwareKey != null && image.labels[HARDWARE_IMAGE_LABEL] != "1") {
+            throw EngineException("当前镜像不支持硬件配置，请先在项目目录执行 docker build -t $name desktop")
+        }
+        return image
+    }
+
     private class SeenImage(val name: String, val id: String?, val at: Instant)
 
     @Volatile
@@ -188,7 +199,12 @@ class DesktopMonitor(
             val views = instances.map { instance ->
                 val containers = found.getValue(instance.id)
                 containers.all.filter { it.running }.mapTo(live) { it.id }
-                viewOf(instance, containers, specs.fingerprint(instance, desktopImage, gatewayImage), desktopImageId, reachable, info.cpus)
+                try {
+                    viewOf(instance, containers, specs.fingerprint(instance, desktopImage, gatewayImage), desktopImageId, reachable, info.cpus)
+                } catch (ex: BusinessException) {
+                    // 一个被删除或损坏的参数不能中断其他桌面的状态推送。
+                    viewOf(instance, containers, null, desktopImageId, reachable, info.cpus).copy(error = ex.message)
+                }
             }
             syncMeters(live)
             RuntimeSnapshot(EngineView(true, null, info.version, info.cpus, info.memoryBytes), views, at)
@@ -210,7 +226,7 @@ class DesktopMonitor(
     private fun viewOf(
         instance: DesktopInstance,
         containers: DesktopContainers,
-        fingerprint: String,
+        fingerprint: String?,
         desktopImageId: String?,
         reachable: Set<String>,
         cpus: Int,
@@ -228,7 +244,7 @@ class DesktopMonitor(
             error = instance.lastError.takeIf { operation == null },
             warning = (if (unreachable) ENTRY_WARNING else warnings[instance.id]).takeIf { resolved.status == DesktopStatus.RUNNING },
             startedAt = desktop?.takeIf { it.running }?.startedAt,
-            pendingRestart = created && instance.appliedHash != fingerprint,
+            pendingRestart = created && fingerprint != null && instance.appliedHash != fingerprint,
             imageOutdated = created && desktopImageId != null && desktopImageId != desktop?.imageId,
             endpoint = entry.endpoint(instance, gateway),
             gateway = gateway?.let(::containerView),

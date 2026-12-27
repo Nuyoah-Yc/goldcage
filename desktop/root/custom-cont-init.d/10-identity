@@ -85,6 +85,17 @@ while IFS='=' read -r key raw || [ -n "$key" ]; do
 done < "$ID_FILE"
 [ "${#loaded[@]}" -eq "${#fields[@]}" ] || fail_identity
 
+# 网页后台的自定义配置只在本容器内生效，关闭后仍使用数据卷原来的身份。
+BOARD_VENDOR="$VENDOR"
+hardware=/etc/goldcage/hardware.json
+snapshot=/run/goldcage-hardware
+if [ -f "$hardware" ]; then
+  (umask 022; /usr/bin/python3 -I -B /usr/local/lib/goldcage/hardware.py "$hardware" "$snapshot")
+  BOARD_VENDOR="$(cat "$snapshot/sys/class/dmi/id/board_vendor")"
+  BOARD="$(cat "$snapshot/sys/class/dmi/id/board_name")"
+  BOARD_SERIAL="$(cat "$snapshot/sys/class/dmi/id/board_serial")"
+fi
+
 # 3) Docker 虚拟机有 DMI 时，用内存盘覆盖层写入这套身份（见 compose.dmi.yaml）。
 # 容器没有 SYS_ADMIN 能力，任何人（包括 sudo）都卸不掉这个覆盖层。
 DMI=/sys/devices/virtual/dmi/id
@@ -97,7 +108,7 @@ if [ -w "$DMI" ]; then
   write product_sku       ""
   write product_serial    "$SERIAL"
   write product_uuid      "$UUID"
-  write board_vendor      "$VENDOR"
+  write board_vendor      "$BOARD_VENDOR"
   write board_name        "$BOARD"
   write board_version     "A00"
   write board_serial      "$BOARD_SERIAL"
@@ -111,7 +122,7 @@ if [ -w "$DMI" ]; then
   write bios_version      "$BIOS_VERSION"
   write bios_date         "$BIOS_DATE"
   strip() { printf '%s' "${1// /}"; }
-  write modalias "dmi:bvn$(strip "$BIOS_VENDOR"):bvr$(strip "$BIOS_VERSION"):bd${BIOS_DATE}:svn$(strip "$VENDOR"):pn$(strip "$PRODUCT"):pvr$(strip "$VERSION"):rvn$(strip "$VENDOR"):rn$(strip "$BOARD"):rvrA00:cvn$(strip "$VENDOR"):ct${CHASSIS}:cvr:"
+  write modalias "dmi:bvn$(strip "$BIOS_VENDOR"):bvr$(strip "$BIOS_VERSION"):bd${BIOS_DATE}:svn$(strip "$VENDOR"):pn$(strip "$PRODUCT"):pvr$(strip "$VERSION"):rvn$(strip "$BOARD_VENDOR"):rn$(strip "$BOARD"):rvrA00:cvn$(strip "$VENDOR"):ct${CHASSIS}:cvr:"
   chmod 444 "$DMI"/*
   chmod 400 "$DMI"/product_serial "$DMI"/product_uuid "$DMI"/board_serial "$DMI"/chassis_serial
   echo "[init] 已写入硬件身份：$VENDOR / $PRODUCT"

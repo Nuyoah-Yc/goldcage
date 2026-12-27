@@ -12,6 +12,7 @@ import com.scaffold.common.util.numberAsLong
 import com.scaffold.common.util.requireText
 import com.scaffold.common.util.trimToNull
 import com.scaffold.framework.param.ParamReader
+import com.scaffold.framework.param.ParamValidator
 import com.scaffold.framework.security.currentUsername
 import com.scaffold.system.domain.dto.ConfigWriteRequest
 import com.scaffold.system.mapper.SysConfigMapper
@@ -20,7 +21,7 @@ import org.springframework.transaction.annotation.Transactional
 
 /** 参数配置管理；读取单个参数用 ParamReader。 */
 @Service
-class SysConfigService(private val mapper: SysConfigMapper) {
+class SysConfigService(private val mapper: SysConfigMapper, private val validators: List<ParamValidator>) {
 
     fun configs(query: PageQuery, keyword: String?): PageResult<Map<String, Any?>> {
         val total = mapper.countConfigs(keyword)
@@ -45,6 +46,7 @@ class SysConfigService(private val mapper: SysConfigMapper) {
         if (mapper.countConfigKey(key, null) > 0) {
             throw BusinessException("参数键名已存在")
         }
+        validators.forEach { it.validate(key, value) }
         val row = linkedMapOf<String, Any?>(
             "name" to name,
             "key" to key,
@@ -59,9 +61,14 @@ class SysConfigService(private val mapper: SysConfigMapper) {
 
     @Transactional
     fun updateConfig(id: Long, request: ConfigWriteRequest) {
+        val value = trimToNull(request.value)
+        if (value != null) {
+            val key = mapper.selectConfigKey(id) ?: throw BusinessException("参数配置不存在")
+            validators.forEach { it.validate(key, value) }
+        }
         val row = mapOf(
             "name" to trimToNull(request.name),
-            "value" to trimToNull(request.value),
+            "value" to value,
             "type" to trimToNull(request.type),
             "builtin" to request.builtin?.let(::boolAsInt),
             "remark" to request.remark,
@@ -73,6 +80,7 @@ class SysConfigService(private val mapper: SysConfigMapper) {
 
     @Transactional
     fun deleteConfig(id: Long) {
+        mapper.selectConfigKey(id)?.let { key -> validators.forEach { it.validate(key, null) } }
         if (mapper.deleteConfig(id) == 0) {
             throw BusinessException("参数配置不存在或为内置参数")
         }

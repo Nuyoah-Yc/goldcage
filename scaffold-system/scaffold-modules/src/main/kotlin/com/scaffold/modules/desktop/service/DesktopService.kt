@@ -29,6 +29,7 @@ import com.scaffold.modules.desktop.engine.decodeXwd
 import com.scaffold.modules.desktop.engine.isVolumeName
 import com.scaffold.modules.desktop.engine.thumbnail
 import com.scaffold.modules.desktop.mapper.DesktopMapper
+import com.scaffold.modules.desktop.mapper.HARDWARE_PREFIX
 import org.slf4j.LoggerFactory
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
@@ -125,6 +126,7 @@ class DesktopService(
             "image" to mapOf("name" to image, "available" to engineCall { monitor.isDesktopImage(engine.image(image)) }),
             // 没有分配权限时不下发账号名单
             "users" to if (mayAssign()) mapper.selectAssignable(DataScopeContext.current()) else null,
+            "hardware" to mapper.selectHardware(),
             "retained" to retained().map { mapOf("id" to it.id, "name" to it.instanceName, "volume" to it.dataVolume) },
             "defaults" to mapOf(
                 "hostname" to DesktopRules.randomHostname(),
@@ -154,6 +156,17 @@ class DesktopService(
 
     // ── 配置 ──
 
+    private fun applyConfig(row: DesktopInstance, request: DesktopWriteRequest) {
+        DesktopRules.merge(row, request)
+        DesktopRules.validate(row)
+        if (request.hardwareKey != null) {
+            row.hardwareJson = row.hardwareKey?.let { params.text(HARDWARE_PREFIX + it) }
+            // 镜像不支持时，保存后既不能重启也不能备份，所以现在就提示重新构建
+            if (row.hardwareKey != null) engineCall { monitor.requireDesktopImage(row) }
+        }
+        DesktopRules.hardwareConfig(row)
+    }
+
     @DataScope
     fun create(request: DesktopWriteRequest): IdResponse {
         val row = DesktopInstance().apply {
@@ -173,8 +186,7 @@ class DesktopService(
             // 没有原来的钥匙环口令，保存的登录状态无法解锁
             row.keyringPassword = old.keyringPassword
         }
-        DesktopRules.merge(row, request)
-        DesktopRules.validate(row)
+        applyConfig(row, request)
         val image = monitor.desktopImage()
         if (!engineCall { monitor.isDesktopImage(engine.image(image)) }) throw BusinessException("本机没有桌面镜像 $image，请先在项目目录执行 docker build -t $image desktop")
         requireUnique(row)
@@ -196,8 +208,7 @@ class DesktopService(
         requireAssignable(before, users)
         // 被移除的人可能记下了桌面网页的密码，换掉才能真正收回；重启后生效
         if ((before - users).isNotEmpty()) row.loginPassword = DesktopRules.randomPassword()
-        DesktopRules.merge(row, request)
-        DesktopRules.validate(row)
+        applyConfig(row, request)
         requireUnique(row)
         mapper.updateConfig(row, currentUsername())
         (before - users).forEach { mapper.deleteUser(id, it) }

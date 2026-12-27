@@ -13,6 +13,7 @@ import { useViewMode } from '@/composables/view'
 import { hasPermission } from '@/directives/permission'
 import { floatBarEnter, floatBarLeave, revealCascade, settlePop } from '@/composables/motion'
 import { displayConfigValue, inferConfigKind, splitConfigName } from '@/utils/configValue'
+import { hardwareId, hardwareJson, isHardwareConfig } from '@/utils/hardwareConfig'
 import { fetchAllPages } from '@/utils/pages'
 import { onQueryChange, queryText } from '@/composables/query'
 
@@ -154,8 +155,13 @@ const lockedForm = ref(false)
 /* 密钥类参数的输入框默认隐藏，每次打开弹窗都重新隐藏 */
 const formSecret = computed(() => inferConfigKind(form.key, form.value, form.remark).kind === 'secret')
 const formRevealed = ref(false)
+const hardwareFile = ref<HTMLInputElement | null>(null)
+const hardwareDialog = ref(false)
+const importing = computed(() => hardwareDialog.value && !form.id)
+const hardwareForm = computed(() => hardwareDialog.value || (!form.id && isHardwareConfig(form.key)))
 
 function openCreate() {
+  hardwareDialog.value = false
   Object.assign(form, emptyForm(), { id: undefined })
   lockedForm.value = false
   errors.value = {}
@@ -164,29 +170,67 @@ function openCreate() {
 }
 
 function openEdit(row: ConfigRow) {
+  hardwareDialog.value = isHardwareConfig(row.key)
   Object.assign(form, { id: row.id, name: row.name, key: row.key, value: row.value, builtin: row.builtin, remark: row.remark ?? '' })
+  if (hardwareDialog.value) {
+    try { form.value = hardwareJson(row.value, true) } catch { /* 旧配置无效时保留原文，允许修正 */ }
+  }
   lockedForm.value = row.builtin
   errors.value = {}
   formRevealed.value = false
   dialog.value = true
 }
 
+async function readHardware(event: Event) {
+  const picker = event.target as HTMLInputElement
+  const file = picker.files?.[0]
+  picker.value = ''
+  if (!file) return
+  if (file.size > 64 * 1024) return pushToast('请选择 64 KB 以内的硬件 JSON 文件', 'danger')
+  const editing = dialog.value
+  const id = form.id
+  try {
+    const value = hardwareJson(await file.text(), true)
+    if (dialog.value !== editing || form.id !== id) return
+    if (!editing) {
+      openCreate()
+      hardwareDialog.value = true
+    }
+    form.value = value
+    delete errors.value.value
+  } catch (error) {
+    pushToast(error instanceof Error ? error.message : '读取硬件配置失败', 'danger')
+  }
+}
+
 async function submit() {
-  errors.value = validate(form, {
+  const id = hardwareId(form.key)
+  const name = importing.value ? `桌面硬件 · ${id}` : form.name.trim()
+  const key = hardwareForm.value ? `desktop.hardware.${id}` : form.key.trim()
+  let value = form.value
+  errors.value = validate({ ...form, name, key }, {
     name: [required('请输入参数名称')],
     key: [required('请输入参数键名'), pattern(/^[A-Za-z][\w.-]*$/, '字母开头，仅含字母、数字、点、下划线')],
     value: [required('请输入参数值')],
   })
+  if (hardwareForm.value) {
+    if (!id) errors.value.key = '标识须以英文字母或数字开头，可包含下划线和短横线，最多 64 位'
+    try {
+      value = hardwareJson(value)
+    } catch (error) {
+      errors.value.value = (error as Error).message
+    }
+  }
   if (Object.keys(errors.value).length) return
   saving.value = true
-  const payload = { name: form.name.trim(), key: form.key.trim(), value: form.value, type: form.builtin ? 'Y' : 'N', builtin: form.builtin, remark: form.remark }
+  const payload = { name, key, value, type: form.builtin ? 'Y' : 'N', builtin: form.builtin, remark: form.remark }
   try {
     if (form.id) {
       await systemApi.configs.update(form.id, payload)
       pushToast('参数已更新')
     } else {
       await systemApi.configs.create(payload)
-      pushToast('参数已新增')
+      pushToast(importing.value ? `已导入硬件配置，编辑桌面时选择标识 ${id}` : '参数已新增')
     }
     dialog.value = false
     await list.load()
@@ -199,7 +243,8 @@ async function submit() {
 }
 
 async function remove(row: ConfigRow) {
-  const ok = await confirm({ title: '删除参数', message: `确认删除参数「${row.name}」（${row.key}）吗？读取该参数的功能将回到默认值。`, confirmText: '删除', danger: true })
+  const note = isHardwareConfig(row.key) ? '请先解除所有桌面对该配置的引用。' : '读取该参数的功能将回到默认值。'
+  const ok = await confirm({ title: '删除参数', message: `确认删除参数「${row.name}」（${row.key}）吗？${note}`, confirmText: '删除', danger: true })
   if (!ok) return
   try {
     await systemApi.configs.remove(row.id)
@@ -242,7 +287,8 @@ async function remove(row: ConfigRow) {
                 <span v-if="item.row.remark" class="settings-remark">{{ item.row.remark }}</span>
               </div>
               <div class="settings-control">
-                <Switch v-if="item.locked && item.kind.kind === 'boolean'" :model-value="item.row.value === 'true'" :label="item.row.value === 'true' ? '开启' : '关闭'" disabled />
+                <Button v-if="!item.locked && isHardwareConfig(item.row.key)" size="sm" icon="edit" @click="openEdit(item.row)">编辑硬件配置</Button>
+                <Switch v-else-if="item.locked && item.kind.kind === 'boolean'" :model-value="item.row.value === 'true'" :label="item.row.value === 'true' ? '开启' : '关闭'" disabled />
                 <template v-else-if="item.locked">
                   <span class="settings-readonly mono">{{ displayValue(item, item.row.value) }}</span>
                   <IconButton v-if="item.kind.kind === 'secret'" name="eye" :label="revealed.has(item.row.id) ? '隐藏参数值' : '显示参数值'" small @click="toggleReveal(item.row.id)" />
@@ -251,7 +297,7 @@ async function remove(row: ConfigRow) {
                 <Segmented v-else-if="item.kind.kind === 'choice'" :model-value="valueOf(item.row)" :label="item.title" :options="item.kind.options.map(o => ({ label: CHOICE_LABEL[o] ?? o, value: o }))" @update:model-value="setValue(item.row, $event)" />
                 <TextInput v-else-if="item.kind.kind === 'number'" class="settings-number" type="number" :model-value="valueOf(item.row)" @update:model-value="setValue(item.row, $event)" />
                 <TextInput v-else :type="item.kind.kind === 'secret' && !revealed.has(item.row.id) ? 'password' : 'text'" :model-value="valueOf(item.row)" :invalid="invalid.includes(item.row.id)" autocomplete="off" @update:model-value="setValue(item.row, $event)" />
-                <IconButton v-if="!item.locked && item.kind.kind === 'secret'" name="eye" :label="revealed.has(item.row.id) ? '隐藏参数值' : '显示参数值'" small @click="toggleReveal(item.row.id)" />
+                <IconButton v-if="!item.locked && item.kind.kind === 'secret' && !isHardwareConfig(item.row.key)" name="eye" :label="revealed.has(item.row.id) ? '隐藏参数值' : '显示参数值'" small @click="toggleReveal(item.row.id)" />
               </div>
               <div v-if="item.row.id in drafts" class="settings-was">
                 <span>原值 <s class="mono">{{ displayValue(item, item.row.value) }}</s></span>
@@ -284,6 +330,7 @@ async function remove(row: ConfigRow) {
 
     <template #actions>
       <Segmented v-model="view" label="视图" :options="VIEWS" />
+      <PermissionButton perm="system:config:add" icon="file" @click="hardwareFile?.click()">导入硬件配置</PermissionButton>
       <PermissionButton perm="system:config:add" variant="primary" icon="plus" @click="openCreate">新增参数</PermissionButton>
     </template>
 
@@ -310,23 +357,35 @@ async function remove(row: ConfigRow) {
       </div>
     </template>
 
-    <FormDialog :open="dialog" :title="form.id ? '编辑参数' : '新增参数'" :saving="saving" @close="dialog = false" @submit="submit">
-      <Field label="参数名称" required :error="errors.name">
-        <TextInput v-model="form.name" placeholder="如：账号初始密码" :invalid="!!errors.name" :disabled="lockedForm" />
+    <input ref="hardwareFile" hidden type="file" accept=".json,application/json" @change="readHardware" />
+    <FormDialog :open="dialog" :title="importing ? '导入硬件配置' : form.id ? '编辑参数' : '新增参数'" :saving="saving" @close="dialog = false" @submit="submit">
+      <Field v-if="importing" label="硬件配置标识" required span :error="errors.key" hint="填写新标识，例如 lab01。编辑桌面时选择这个标识即可读取。要更新已有配置，请编辑原参数。">
+        <TextInput v-model="form.key" placeholder="lab01" autocomplete="off" :invalid="!!errors.key" />
       </Field>
-      <Field label="参数键名" required :error="errors.key">
-        <TextInput v-model="form.key" placeholder="如：sys.user.initPassword" :invalid="!!errors.key" :disabled="lockedForm" />
-      </Field>
-      <Field label="参数值" required :error="errors.value" span>
+      <template v-else>
+        <Field label="参数名称" required :error="errors.name">
+          <TextInput v-model="form.name" placeholder="如：账号初始密码" :invalid="!!errors.name" :disabled="lockedForm" />
+        </Field>
+        <Field label="参数键名" required :error="errors.key">
+          <TextInput v-model="form.key" placeholder="如：sys.user.initPassword" :invalid="!!errors.key" :disabled="lockedForm || hardwareDialog" />
+        </Field>
+      </template>
+      <template v-if="hardwareForm">
+        <Field label="参数值（硬件 JSON）" required span :error="errors.value" hint="文件只在本地读取。保存前请核对序列号等信息，关联桌面重启后生效。">
+          <TextInput v-model="form.value" multiline :rows="10" :invalid="!!errors.value" spellcheck="false" />
+        </Field>
+        <div><Button size="sm" icon="file" @click="hardwareFile?.click()">从文件读取</Button></div>
+      </template>
+      <Field v-else label="参数值" required :error="errors.value" span>
         <span style="display: flex; align-items: center; gap: 6px">
           <TextInput v-model="form.value" style="flex: 1" :type="formSecret && !formRevealed ? 'password' : 'text'" :autocomplete="formSecret ? 'new-password' : 'off'" :invalid="!!errors.value" />
           <IconButton v-if="formSecret" name="eye" :label="formRevealed ? '隐藏参数值' : '显示参数值'" small @click="formRevealed = !formRevealed" />
         </span>
       </Field>
-      <Field label="备注" span>
+      <Field v-if="!importing" label="备注" span>
         <TextInput v-model="form.remark" multiline :rows="2" placeholder="参数用途说明" :maxlength="200" />
       </Field>
-      <Field label="系统内置" group hint="内置参数不能删除，只能修改取值和备注">
+      <Field v-if="!importing" label="系统内置" group hint="内置参数不能删除，只能修改取值和备注">
         <Switch v-model="form.builtin" :label="form.builtin ? '是' : '否'" :disabled="lockedForm" />
       </Field>
     </FormDialog>

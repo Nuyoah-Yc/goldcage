@@ -25,6 +25,7 @@ import java.math.BigDecimal
  * @property hostAccess 是否允许桌面访问宿主机与局域网
  * @property microphone 是否按需转发麦克风
  * @property webcam 是否按需转发摄像头
+ * @property hardwareKey 引用 desktop.hardware.<标识> 的标识，未传保留，空字符串解除关联
  * @property userIds 使用人的用户主键，整体替换；修改时不传表示不变
  * @property retained 继续使用已删除桌面保留下来的数据，值为那台桌面的主键（仅新增）；留空自动创建数据卷
  * @property start 新增后是否立即启动（仅新增）
@@ -50,9 +51,29 @@ data class DesktopWriteRequest(
     val hostAccess: Boolean? = null,
     val microphone: Boolean? = null,
     val webcam: Boolean? = null,
+    val hardwareKey: String? = null,
     val userIds: List<Long>? = null,
     val retained: Long? = null,
     val start: Boolean? = null,
+)
+
+/** 采集工具保存的硬件数据。核数指物理核心数，混合架构额外记录实际逻辑处理器总数。 */
+@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+data class DesktopHardware(
+    val cpuModel: String = "",
+    val cpuCores: Int = 0,
+    val threadsPerCore: Int = 1,
+    val diskModel: String = "",
+    val diskSizeGb: Int = 0,
+    val diskSerial: String? = null,
+    val boardVendor: String = "",
+    val boardName: String = "",
+    val boardSerial: String? = null,
+    val logicalProcessors: Int? = null,
+    val memoryMb: Int? = null,
+    val networkAdapters: List<String?> = emptyList(),
+    val monitors: List<String?> = emptyList(),
+    val gpuModels: List<String?> = emptyList(),
 )
 
 /** 接入由 Compose 创建的已有桌面：[project] 为 Compose 项目名，[name] 为接入后的桌面名称。 */

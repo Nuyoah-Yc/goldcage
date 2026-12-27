@@ -27,6 +27,7 @@ jobs:
       - run: bash tests/desktop-scripts.sh
       - run: bash tests/hostrun.sh
       - run: python3 tests/compose.py -v
+      - run: python3 -B tools/hardware/test_collect.py
       - run: docker build --check desktop
 
   windows:
@@ -38,6 +39,8 @@ jobs:
       # 用户双击 .bat 时运行的是系统自带的 PowerShell 5.1，不是 pwsh
       - shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File windows/test-goldcage.ps1
+      - shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/hardware/test-collect.ps1
       - run: python -B tests/mihomo-native.py
 
   backend:

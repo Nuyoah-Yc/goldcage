@@ -124,7 +124,7 @@ class FakeContainerEngine : ContainerEngine {
         requireAvailable()
         val desktop = mapOf("org.opencontainers.image.title" to "GoldCage")
         return when {
-            name == "goldcage-desktop:3" -> LocalImage("sha256:desktop3", desktop)
+            name == "goldcage-desktop:3" -> LocalImage("sha256:desktop3", desktop + ("goldcage.desktop.hardware" to "1"))
             name == "goldcage-desktop:2" -> LocalImage("sha256:desktop2", desktop)
             name == "nginx:latest" -> LocalImage("sha256:other", emptyMap())
             "sing-box" in name -> LocalImage("sha256:gateway", emptyMap())

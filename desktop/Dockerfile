@@ -71,7 +71,7 @@ RUN set -eux; \
         > /etc/apt/sources.list.d/google-chrome.list; \
     \
     retry apt-get -o APT::Update::Error-Mode=any update; \
-    # 不装推荐包：Cowork 需要的 QEMU/KVM 在容器里用不了
+    # 容器桌面不需要 Cowork 的推荐依赖
     retry env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends claude-desktop; \
     retry env DEBIAN_FRONTEND=noninteractive apt-get install -y google-chrome-stable \
         || retry env DEBIAN_FRONTEND=noninteractive apt-get install -y chromium; \
@@ -171,3 +171,8 @@ RUN set -eux; \
     perl -0pi -e 'BEGIN { local $/; open my $f, "<", "/usr/local/share/dpr-snippet.html" or die; $s = <$f> } s#<head>#<head>$s#' \
         /usr/share/selkies/web-fixed/index.html; \
     grep -q '/\*dpr\*/' /usr/share/selkies/web-fixed/index.html
+
+# 只给交互式终端提供硬件查询入口，保持系统工具和未配置桌面的行为不变。
+RUN test -x /usr/bin/python3 && test -x /usr/bin/lscpu && test -x /usr/bin/lsblk && test -x /usr/sbin/dmidecode \
+    && printf '\n. /usr/local/lib/goldcage/hardware.sh\n' >> /etc/bash.bashrc
+LABEL goldcage.desktop.hardware="1"

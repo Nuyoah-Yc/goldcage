@@ -103,6 +103,7 @@ Mihomo 通过 HTTPS 获取订阅，下载路径独立于待加载的节点组。
 | 主机名 | 启动脚本首次运行时随机生成（常见英文名加常见后缀，例如 `maya-desktop`），写进 env 文件的 `BOX_HOSTNAME`，之后不再变。容器没有改主机名的权限，所以必须在宿主机上、容器创建前定下来 | `mac/lib-instance.sh`、`compose.yaml` |
 | 硬件身份 | 容器首次启动时，从常见商用机型（Dell OptiPlex、联想 ThinkCentre、惠普 EliteDesk / ProDesk、华硕 PN 等）里随机选一款，按该厂商真实的格式生成序列号，UUID 随机，存进 `/config/.identity`（仅 root 可读），之后每次启动沿用 | `10-identity` |
 | DMI 覆盖 | 启动脚本在容器内检测到 DMI 目录后启用 `compose.dmi.yaml`，用 tmpfs 盖住 `/sys/devices/virtual/dmi/id`，写入上面那套硬件身份。Docker Desktop for Mac 的虚拟机没有 DMI，这一层不起作用 | `compose.dmi.yaml`、`10-identity` |
+| [按标识读取硬件配置](remote-desktop-admin.md#硬件配置) | 后台按 `desktop_instance.hardware_key` 读取对应的 `desktop.hardware.<标识>` 参数，校验后写入桌面容器的 `/etc/goldcage/hardware.json`。程序通过 `GOLDCAGE_HARDWARE_FILE` 读取 JSON，通过 `GOLDCAGE_HARDWARE_ROOT` 定位启动时生成的硬件快照，有 DMI 覆盖层时同步主板字段。原来的身份文件保持不变 | `DesktopSpecs.kt`、`10-identity`、`hardware.py`、`box-hardware` |
 | 会话环境变量 | 桌面会话启动前，清掉容器配置、Selkies 画面参数和底座内部变量（`SELKIES_*`、`TITLE`、`LSIO_*`、`S6_*` 等），并从 PATH 去掉底座内部目录。身份信息和宿主机路径根本不再通过环境变量传进容器 | `desktop/root/defaults/startwm.sh` |
 | 卷名与占位目录 | 卷名会出现在 `/proc/self/mountinfo` 里，新安装用通用名字；未设置的共享目录挂空的命名卷（`scratch-*`），不挂宿主机路径 | `compose.yaml` |
 | 网页标题 | `UI_TITLE`（默认 `Desktop`），也是 Chrome"安装为应用"时的默认名字。它也会出现在 Selkies 进程的环境里，所以默认不用项目名；安装时可以在 Chrome 的对话框里改名 | `compose.yaml` |

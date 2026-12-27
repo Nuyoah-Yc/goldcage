@@ -1,0 +1,58 @@
+#!/usr/bin/python3 -I
+"""查询管理后台为本桌面选择的硬件配置。"""
+import json
+import os
+from pathlib import Path
+import sys
+
+
+root = Path("/run/goldcage-hardware")
+config = Path("/etc/goldcage/hardware.json")
+commands = {
+    "lscpu": ["/usr/bin/lscpu", "--sysroot", str(root)],
+    "lsblk": ["/usr/bin/lsblk", "--sysroot", str(root), "--properties-by", "file"],
+    "dmidecode": ["/usr/sbin/dmidecode", "--from-dump", str(root / "smbios.bin")],
+}
+args = sys.argv[1:]
+if args and args[0] in ("-h", "--help"):
+    print("用法：box-hardware [--json | 配置字段 | lscpu | lsblk | dmidecode] [查询参数...]")
+    print("      box-hardware run 程序 [参数...]  仅对该程序指定硬件快照目录")
+    sys.exit()
+if not config.is_file() or not root.is_dir():
+    sys.exit("本桌面未关联硬件配置。请在后台填写硬件配置标识并重启桌面。")
+if args and args[0] in commands:
+    cmd = commands[args[0]]
+    os.execv(cmd[0], cmd + args[1:])
+if args and args[0] == "run":
+    if len(args) < 2:
+        sys.exit("用法：box-hardware run 程序 [参数...]")
+    # 只影响主动选择静态快照的进程，避免干扰桌面自身的实时监控和调度。
+    os.environ.update(GOLDCAGE_HARDWARE_FILE=str(config), GOLDCAGE_HARDWARE_ROOT=str(root),
+                      HOST_PROC=str(root / "proc"), HOST_SYS=str(root / "sys"),
+                      HWLOC_FSROOT=str(root), HWLOC_COMPONENTS="linux,stop")
+    try:
+        os.execvp(args[1], args[1:])
+    except OSError as error:
+        sys.exit(f"无法启动程序 {args[1]}：{error.strerror}")
+
+data = json.loads(config.read_text(encoding="utf-8"))
+if args == ["--json"]:
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+elif args:
+    if args == ["logicalProcessors"]:
+        data.setdefault("logicalProcessors", data["cpuCores"] * data["threadsPerCore"])
+    if len(args) != 1 or args[0] not in data:
+        sys.exit("未找到该字段。使用 box-hardware --json 查看可用字段。")
+    value = data[args[0]]
+    print("\n".join(value) if isinstance(value, list) else value)
+else:
+    cores = data["cpuCores"]
+    logical = data.get("logicalProcessors", cores * data["threadsPerCore"])
+    print(f"处理器  {data['cpuModel']} · {cores} 核 {logical} 线程")
+    if "memoryMb" in data:
+        print(f"内存    {data['memoryMb']} MiB")
+    print(f"硬盘    {data['diskModel']} · {data['diskSizeGb']} GiB")
+    print(f"主板    {data['boardVendor']} · {data['boardName']}")
+    for name, key in (("网卡", "networkAdapters"), ("显卡", "gpuModels"), ("显示器", "monitors")):
+        for model in data.get(key, []):
+            print(f"{name}  {model}")

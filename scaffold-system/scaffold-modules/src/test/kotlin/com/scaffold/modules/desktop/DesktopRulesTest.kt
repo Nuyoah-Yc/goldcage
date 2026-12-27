@@ -1,6 +1,8 @@
 package com.scaffold.modules.desktop
 
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.scaffold.common.exception.BusinessException
+import com.scaffold.modules.desktop.domain.DesktopHardware
 import com.scaffold.modules.desktop.domain.DesktopInstance
 import com.scaffold.modules.desktop.domain.DesktopWriteRequest
 import com.scaffold.modules.desktop.domain.ProxyType
@@ -16,6 +18,31 @@ class DesktopRulesTest {
     @Test
     fun acceptsAValidConfiguration() {
         assertThatCode { DesktopRules.validate(sampleInstance()) }.doesNotThrowAnyException()
+    }
+
+    @Test
+    fun hardwareAcceptsOnlyBoundedSingleLineFieldsAndCanBeRemoved() {
+        val row = sampleInstance()
+        val json = jacksonObjectMapper()
+        val hw = DesktopHardware("Lab CPU", 6, 2, "  Lab SSD  ", 512, "", "Lab", "Board A", logicalProcessors = 10,
+            memoryMb = 16384, networkAdapters = listOf("Ethernet"), monitors = listOf("Monitor"), gpuModels = listOf("GPU"))
+        DesktopRules.merge(row, DesktopWriteRequest(hardwareKey = " Lab "))
+        assertThat(row.hardwareKey).isEqualTo("lab")
+        assertThatThrownBy { DesktopRules.hardwareConfig(row) }.isInstanceOf(BusinessException::class.java)
+        row.hardwareJson = json.writeValueAsString(hw)
+        assertThat(json.readValue(DesktopRules.hardwareConfig(row), DesktopHardware::class.java)).isEqualTo(hw.copy(diskModel = "Lab SSD", diskSerial = null))
+        for (invalid in listOf(
+            hw.copy(cpuModel = "x\ny"), hw.copy(cpuCores = 257), hw.copy(threadsPerCore = 3),
+            hw.copy(diskSizeGb = 0), hw.copy(diskModel = ""), hw.copy(diskSerial = "\u0000"),
+            hw.copy(boardVendor = " "), hw.copy(boardName = "x".repeat(129)), hw.copy(boardSerial = "a\rb"),
+            hw.copy(logicalProcessors = 13), hw.copy(memoryMb = 0), hw.copy(gpuModels = listOf(null)),
+            hw.copy(networkAdapters = List(17) { "NIC" }), hw.copy(monitors = listOf("a\tb")),
+        )) {
+            row.hardwareJson = json.writeValueAsString(invalid)
+            assertThatThrownBy { DesktopRules.hardwareConfig(row) }.isInstanceOf(BusinessException::class.java)
+        }
+        DesktopRules.merge(row, DesktopWriteRequest(hardwareKey = ""))
+        assertThat(DesktopRules.hardwareConfig(row)).isNull()
     }
 
     @Test

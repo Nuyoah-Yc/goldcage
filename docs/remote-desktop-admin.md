@@ -81,6 +81,71 @@
 - Docker 重启后，如果网关起来了而桌面没有，后端启动约 20 秒后会自动恢复。主动停止的桌面不会被拉起。
 - 网关运行中异常退出时，Docker 会自动拉起它，但桌面仍连着失效的旧网络，网页和外网都不通。后端每 30 秒检查一次，连续两次发现后自动重启桌面。
 
+## 硬件配置
+
+每台桌面只需选择一个硬件配置标识。可以在「远程桌面管理 → 编辑 → 基本设置」选择内置示例 `office`，保存并重启桌面。选「默认」时沿用原有桌面环境。
+
+原有 Docker 桌面使用硬件查询功能前，按[升级说明](../README.md#日常使用)重新构建桌面镜像和管理后台。桌面镜像不支持硬件配置时，后台不允许保存标识。
+
+### 采集并导入
+
+1. **在要采集的电脑上运行工具。** Windows 双击 [windows/collect-hardware.bat](../windows/collect-hardware.bat)，文件保存在项目根目录，名为 `hardware-数字-数字.json`。也可以在项目根目录用命令行生成指定文件。
+
+   | 系统 | 命令 |
+   | --- | --- |
+   | Windows PowerShell | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\hardware\collect.ps1 -OutputFile .\hardware.json` |
+   | Linux（需要 Python 3 和 lsblk） | `python3 tools/hardware/collect.py --output hardware.json` |
+
+   省略输出文件参数会把 JSON 打印到终端。工具不会覆盖已有文件，也不会自动上传数据。
+
+2. **在「系统管理 → 参数配置」点「导入硬件配置」。** 选择文件，填一个新标识，例如 `lab01`。核对内容，保存后后台会创建参数 `desktop.hardware.lab01`。标识限 1 到 64 个英文字母、数字、下划线或短横线，首位为字母或数字，不区分大小写。
+3. **在「远程桌面管理」新增或编辑桌面。** 「基本设置」中只需选择硬件配置标识 `lab01`。保存后启动或重启这台桌面。其他桌面可以选同一标识。
+
+以后更新硬件信息，编辑原参数，点「从文件读取」后保存即可。有变化时，引用这份配置的桌面会提示重启，运行中的桌面继续使用旧配置。改选「默认」并重启即可解除关联。仍有桌面引用时不能删除参数。硬件配置由后台数据库管理，恢复桌面数据卷不会恢复系统参数。
+
+采集范围包括 CPU 型号和核数、主板、系统盘或第一块固定硬盘、内存、网卡、显卡和显示器。设备或驱动未提供的数据可能显示为 `Unknown` 或缺省。混合架构的 CPU 会单独记录逻辑处理器总数。Linux 优先使用本机的 `pci.ids` 查型号，显示器分辨率取第一个可用模式。
+
+**同一桌面的使用人和程序都能读取配置。** 采集器不导出主机名、IP、MAC、UUID 和设备序列号。导入前请核对文件，避免在配置中放入私人信息或密钥。
+
+### 让桌面里的程序直接读取
+
+关联标识并重启后，后台只向该桌面写入只读配置，网关不会收到配置。普通用户、图形应用和脚本都能使用以下路径，无需后台密码。
+
+| 环境变量 | 路径 | 适合读取的内容 |
+| --- | --- | --- |
+| `GOLDCAGE_HARDWARE_FILE` | `/etc/goldcage/hardware.json` | 完整 JSON，包括网卡、显卡和显示器型号列表 |
+| `GOLDCAGE_HARDWARE_ROOT` | `/run/goldcage-hardware` | Linux 目录结构的静态快照，含 CPU 拓扑、主板、磁盘和可选的内存总量 |
+
+例如，Python 程序可以直接加载 JSON。未关联标识的桌面不设置这两个变量。
+
+```python
+import json
+import os
+from pathlib import Path
+
+path = os.getenv("GOLDCAGE_HARDWARE_FILE")
+hardware = json.loads(Path(path).read_text(encoding="utf-8")) if path else {}
+```
+
+如果现成的软件支持从其他目录读取硬件信息，用 `box-hardware run 程序名 [参数...]` 启动该程序即可。它仅为目标进程及其子进程设置 `HOST_PROC`、`HOST_SYS`、`HWLOC_FSROOT` 和 `HWLOC_COMPONENTS`。例如使用 gopsutil 的程序能读取 CPU 型号和内存总量，装有 hwloc 工具时可用 `box-hardware run lstopo-no-graphics` 查看拓扑。
+
+快照只用于读取静态规格。它不包含实时负载、可用内存、进程列表或完整的网络状态。请勿用它启动依赖这些数据的监控、调度或资源分配程序。直接查询内核、CPU 指令或实际驱动的程序仍会得到运行环境的数据。
+
+### 在 Docker 桌面终端中查询
+
+| 命令 | 读取内容 |
+| --- | --- |
+| `box-hardware` | 整机硬件配置摘要 |
+| `box-hardware --json` | 后台提供的配置，供脚本读取，保留中文原文 |
+| `box-hardware networkAdapters` | 网卡型号，每行一项。也可查询 `monitors`、`gpuModels` 或 `memoryMb` |
+| `lscpu` | CPU 型号、物理核心与逻辑处理器数 |
+| `lsblk -d -o NAME,MODEL,SIZE,SERIAL` | 一块硬盘的型号和容量，设备名为 `sda`，未提供序列号时为空 |
+| `dmidecode -t baseboard` | 主板信息。该工具会将非 ASCII 字符显示为点号 |
+
+后三个命令在桌面的交互式 Bash 中通过别名读取配置。脚本、其他 Shell 或 `docker exec` 可调用 `box-hardware lscpu -J`、`box-hardware lsblk -bJ`、`box-hardware dmidecode -t baseboard`，也可直接读取 `/etc/goldcage/hardware.json`。
+
+硬件配置不会改变实际 CPU 和内存配额、磁盘空间或显示分辨率，也不会创建网卡或 GPU。已有 DMI 覆盖层的主机会同步主板字段。
+
 ## 故障告警
 
 后台每 30 秒巡检一次，不需要有人开着页面。问题持续约一分半没有好转才告警，自动恢复和正常重启期间的短暂异常不会打扰你。没有恢复的数量显示在右上角的铃铛上，全部记录在「系统监控 → 故障告警」，已恢复的保留 180 天。
@@ -211,6 +276,8 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | `GET /adoption`、`POST /adoption` | 可接入的桌面，执行接入 |
 
 新增和修改桌面时，`userIds` 是使用人的用户主键，整体替换，不传表示不变。
+
+创建时可传 `{"name":"实验桌面","hardwareKey":"lab01","start":true}`。编辑时不传 `hardwareKey` 则保留原标识，传空字符串解除关联。新增、修改硬件参数沿用 `/api/system/configs` 的权限，参数值为采集器生成的 JSON，最多 8192 个字符。桌面列表只返回标识。
 
 「我的桌面」的前缀是 `/api/my/desktops`，登录即可访问，只能操作分配给自己的桌面。
 

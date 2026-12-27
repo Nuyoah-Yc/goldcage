@@ -78,6 +78,7 @@ export interface DesktopRow {
   remark: string | null
   hostname: string
   timezone: string
+  hardwareKey: string | null
   pageTitle: string
   /** 显示缩放倍率：1 普通屏，2 高分屏 */
   scale: number
@@ -115,6 +116,8 @@ export interface DesktopWriteRequest {
   remark?: string
   hostname?: string
   timezone?: string
+  /** 留空恢复默认，不传保留现有硬件配置标识。 */
+  hardwareKey?: string
   pageTitle?: string
   scale?: number
   memoryMb?: number
@@ -143,6 +146,8 @@ export interface DesktopWriteRequest {
 export interface DesktopOptions {
   /** 全部桌面共用的镜像；available 为 false 表示本机还没有构建 */
   image: { name: string; available: boolean }
+  /** 可以引用的硬件配置，来自「参数配置」中的 desktop.hardware.<标识> */
+  hardware: Array<{ key: string; name: string }>
   /** 删除桌面时保留、可以继续使用的数据；id 为原来的桌面 */
   retained: Array<{ id: number; name: string; volume: string }>
   /** 可以分配的账号；没有分配权限时为空 */

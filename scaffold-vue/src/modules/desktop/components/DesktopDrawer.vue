@@ -131,6 +131,7 @@ const config = computed(() => {
     { label: '访问宿主机', value: row.hostAccess ? '允许' : '已隔离' },
     { label: '显示缩放', value: `${row.scale} 倍` },
     { label: '设备转发', value: [row.microphone && '麦克风', row.webcam && '摄像头'].filter(Boolean).join('、') || '关闭' },
+    { label: '硬件配置标识', value: row.hardwareKey || '默认', wide: true },
     { label: '数据卷', value: row.dataVolume, wide: true },
     ...(row.importSources ? [{ label: '重启后合并进数据卷的旧目录', value: row.importSources.replace(/=/g, ' ← '), wide: true }] : []),
     ...(row.composeProject ? [{ label: '来源', value: `由 Compose 项目 ${row.composeProject} 接入，按新配置重启后转为由数据库管理`, wide: true }] : []),

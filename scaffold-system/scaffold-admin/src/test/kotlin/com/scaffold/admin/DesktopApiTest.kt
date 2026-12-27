@@ -90,6 +90,110 @@ class DesktopApiTest {
         assertThat(connection["endpoint"]).isEqualTo(mapOf("path" to "/${row["instanceKey"]}/", "localPort" to 5444, "lanPort" to null))
     }
 
+    @Test
+    fun hardwareIsResolvedFromTheParameterOnRestart() {
+        val key = "desktop.hardware.lab-test"
+        fun config(cores: Int) = """
+            {"cpuModel":"Example CPU","cpuCores":$cores,"threadsPerCore":2,
+             "diskModel":"Example SSD","diskSizeGb":1024,"diskSerial":"SSD-123",
+             "boardVendor":"Example","boardName":"Board 1","boardSerial":"MB-123","memoryMb":32768,
+             "networkAdapters":["Lab Ethernet"],"gpuModels":["Lab GPU"],"monitors":["Lab Panel 1920x1080"]}
+        """.trimIndent()
+        for (invalid in listOf("lab-test", "bad/key")) {
+            val result = post("/api/desktop/instances", body("name" to "无效配置", "hardwareKey" to invalid))
+            assertThat(result.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        }
+
+        val params = "/api/system/configs"
+        val added = post(params, body("name" to "硬件测试", "key" to "Desktop.Hardware.Lab-Test", "value" to config(8)))
+        assertThat(added.statusCode).isEqualTo(HttpStatus.OK)
+        // 表单按这份列表选择；只给标识和名称，不带硬件内容
+        assertThat(mapList(options()["hardware"])).contains(mapOf("key" to "lab-test", "name" to "硬件测试"), mapOf("key" to "office", "name" to "远程桌面-办公机硬件"))
+        val path = "$params/${idOf(added.body)}"
+        fun setProfile(value: String) = restTemplate.exchangeJson(path, HttpMethod.PUT, body("value" to value), admin).statusCode
+        fun removeProfile() = restTemplate.exchangeJson(path, HttpMethod.DELETE, null, admin).statusCode
+        try {
+            val id = create("name" to "硬件配置", "hardwareKey" to " Lab-Test ", "cpuLimit" to 2, "memoryMb" to 4096, "start" to true)
+            val logged = jdbcTemplate.queryForList("SELECT request_params FROM sys_oper_log WHERE module = '远程桌面管理' ORDER BY id DESC LIMIT 1", String::class.java).single()
+            assertThat(logged).contains("hardwareKey").doesNotContain("Example CPU", "SSD-123", "MB-123")
+            await(id, "running")
+            val listed = row(id)
+            assertThat(listed).containsEntry("hardwareKey", "lab-test").doesNotContainKey("hardware")
+            assertThat(listed.toString()).doesNotContain("Example CPU", "SSD-123", "MB-123")
+            val prefix = "goldcage-${listed["instanceKey"]}"
+            fun spec(role: String) = engine.specs.getValue(managed().single { it.name == "$prefix-$role" }.id)
+            fun hardware(role: String) = spec(role).files.singleOrNull { it.path == "/etc/goldcage/hardware.json" }
+                ?.let { objectMapper.readTree(it.content) }
+
+            assertThat(hardware("desktop")).isEqualTo(objectMapper.readTree(config(8)))
+            assertThat(hardware("gateway")).isNull()
+            assertThat(spec("desktop").env).containsEntry("GOLDCAGE_HARDWARE_FILE", "/etc/goldcage/hardware.json")
+                .containsEntry("GOLDCAGE_HARDWARE_ROOT", "/run/goldcage-hardware")
+            assertThat(spec("gateway").env).doesNotContainKeys("GOLDCAGE_HARDWARE_FILE", "GOLDCAGE_HARDWARE_ROOT")
+            assertThat(update(id, "remark" to "保留标识")).isFalse()
+            assertThat(update(id, "hardwareKey" to "lab-test")).isFalse()
+
+            assertThat(removeProfile()).isEqualTo(HttpStatus.BAD_REQUEST)
+            assertThat(setProfile("invalid")).isEqualTo(HttpStatus.BAD_REQUEST)
+            assertThat(setProfile(config(4))).isEqualTo(HttpStatus.OK)
+            awaitUntil { runtime(id)["pendingRestart"] == true }
+            assertThat(hardware("desktop")!!.path("cpuCores").asInt()).isEqualTo(8)
+            operate(id, "restart")
+            await(id, "running")
+            assertThat(hardware("desktop")!!.path("cpuCores").asInt()).isEqualTo(4)
+            assertThat(spec("desktop").nanoCpus).isEqualTo(2_000_000_000L)
+            assertThat(spec("desktop").memoryBytes).isEqualTo(4096L shl 20)
+
+            // 一份参数损坏时，其他桌面仍可启动和查看，原桌面仍可解除关联。
+            jdbcTemplate.update("UPDATE sys_config SET config_value = 'invalid' WHERE lower(config_key) = ?", key)
+            val other = create("name" to "独立桌面", "start" to true)
+            await(other, "running")
+            assertThat(runtime(id)["error"] as String).contains("desktop.hardware.lab-test")
+            assertThat(statusOf(id)).isEqualTo("running")
+            assertThat(update(id, "hardwareKey" to "")).isTrue()
+            operate(id, "restart")
+            await(id, "running")
+            assertThat(hardware("desktop")).isNull()
+            assertThat(spec("desktop").env).doesNotContainKeys("GOLDCAGE_HARDWARE_FILE", "GOLDCAGE_HARDWARE_ROOT")
+            assertThat(row(id)["hardwareKey"]).isNull()
+            assertThat(removeProfile()).isEqualTo(HttpStatus.OK)
+        } finally {
+            jdbcTemplate.update("DELETE FROM sys_config WHERE lower(config_key) = ?", key)
+        }
+    }
+
+    /** 镜像不支持硬件配置时，停掉的桌面起不来：不能保存标识，已有标识的桌面也不能为备份或恢复而停机。 */
+    @Test
+    fun desktopsKeepRunningWhenTheImageCannotApplyTheirHardware() {
+        val id = create("name" to "镜像回退", "hardwareKey" to "office", "start" to true)
+        val plain = create("name" to "没有标识", "start" to true)
+        await(id, "running")
+        await(plain, "running")
+        post("/api/desktop/instances/$id/backup")
+        awaitUntil { backups().size == 1 && statusOf(id) == "running" }
+        val before = managed().associate { it.id to it.startedAt }
+
+        jdbcTemplate.update("UPDATE sys_config SET config_value = 'goldcage-desktop:2' WHERE config_key = 'desktop.image.default'")
+        try {
+            val refused = restTemplate.exchangeJson("/api/desktop/instances/$plain", HttpMethod.PUT, body("hardwareKey" to "office"), admin)
+            assertThat(refused.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+            assertThat(refused.body!!["message"] as String).contains("当前镜像不支持硬件配置")
+            assertThat(row(plain)["hardwareKey"]).isNull()
+            // 已经保存的标识不影响修改其他配置
+            update(id, "remark" to "照常保存")
+
+            for ((action, request) in listOf<Pair<String, () -> Any>>("备份" to { post("/api/desktop/instances/$id/backup") }, "恢复" to { restore(id, backups().single()) })) {
+                request()
+                awaitUntil { (runtime(id)["error"] as String?)?.contains("${action}失败：当前镜像不支持硬件配置") == true }
+                assertThat(statusOf(id)).isEqualTo("running")
+            }
+            assertThat(managed().associate { it.id to it.startedAt }).isEqualTo(before)
+            assertThat(backups()).hasSize(1)
+        } finally {
+            jdbcTemplate.update("UPDATE sys_config SET config_value = 'goldcage-desktop:3' WHERE config_key = 'desktop.image.default'")
+        }
+    }
+
     // ── 统一入口 ──
 
     /** 全部桌面共用入口的端口，用路径区分；访问范围重启后才变，地址以正在运行的容器为准。 */

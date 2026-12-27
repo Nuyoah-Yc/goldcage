@@ -77,7 +77,9 @@ rm "$T/bin/mountpoint" "$T/bin/runuser"
 
 # 历史 printf %q 文件和普通文本应能复用，值不会被 shell 执行。
 sed -e "s|/config|$T/config|g;s|/run/desktop|$T/run/desktop|g;s|/etc/machine-id|$T/etc/machine-id|g" \
-    -e "s|/var/lib/dbus|$T/dbus|g;s|/sys/devices/virtual/dmi/id|$T/fake-dmi|g" "$init/10-identity" > "$T/identity"
+    -e "s|/var/lib/dbus|$T/dbus|g;s|/sys/devices/virtual/dmi/id|$T/fake-dmi|g" \
+    -e "s|/etc/goldcage|$T/etc|g;s|/run/goldcage-hardware|$T/run/hardware|g" \
+    -e "s|/usr/local/lib/goldcage|$PWD/desktop/root/usr/local/lib/goldcage|g" "$init/10-identity" > "$T/identity"
 printf '%032d\n' 1 > "$T/config/.machine-id"
 for key in VENDOR PRODUCT FAMILY VERSION BOARD CHASSIS BIOS_VENDOR BIOS_VERSION BIOS_DATE SERIAL BOARD_SERIAL UUID; do
   printf '%s=%q\n' "$key" 'test value'
@@ -87,6 +89,28 @@ bash "$T/identity"
 test ! -e "$T/unexpected"
 grep -Fxq 'test value' "$T/fake-dmi/sys_vendor"
 cmp "$T/config/.machine-id" "$T/etc/machine-id"
+
+# 从后台读入主板字段，配置不能被当作脚本，原来的身份和 machine-id 保持不变。
+cp "$T/config/.identity" "$T/original"
+cat > "$T/etc/hardware.json" <<'JSON'
+{"cpuModel":"Test CPU","cpuCores":2,"threadsPerCore":1,"diskModel":"SSD","diskSizeGb":128,
+ "boardVendor":"Lab Systems","boardName":"Board $(touch $T/unexpected)","boardSerial":"SN001"}
+JSON
+for round in 1 2; do
+  chmod u+w "$T/etc/machine-id" "$T/dbus/machine-id" "$T/fake-dmi"/*
+  bash "$T/identity"
+  grep -Fxq 'Lab Systems' "$T/fake-dmi/board_vendor"
+  grep -Fxq 'Board $(touch $T/unexpected)' "$T/fake-dmi/board_name"
+  grep -Fxq 'SN001' "$T/fake-dmi/board_serial"
+  grep -Fq ':rvnLabSystems:' "$T/fake-dmi/modalias"
+  test ! -e "$T/unexpected"
+  cmp "$T/config/.identity" "$T/original"
+  cmp "$T/config/.machine-id" "$T/etc/machine-id"
+done
+rm "$T/etc/hardware.json"
+chmod u+w "$T/etc/machine-id" "$T/dbus/machine-id" "$T/fake-dmi"/*
+bash "$T/identity"
+grep -Fxq 'test value' "$T/fake-dmi/board_name"
 chmod u+w "$T/etc/machine-id" "$T/dbus/machine-id"
 echo 'EXTRA=invalid' >> "$T/config/.identity"
 expect_error bash "$T/identity"

@@ -23,10 +23,12 @@ const val ROLE_DESKTOP = "desktop"
 const val SCOPE_LAN = "lan"
 const val SCOPE_LOCAL = "local"
 const val DMI_DIRECTORY = "/sys/devices/virtual/dmi/id"
+const val HARDWARE_IMAGE_LABEL = "goldcage.desktop.hardware"
 
 private const val CONFIG_PATH = "/etc/sing-box/config.json"
 private const val GUARD_PATH = "/etc/sing-box/guard.nft"
 private const val KEYRING_PATH = "/run/secrets/desktop_keyring"
+private const val HARDWARE_PATH = "/etc/goldcage/hardware.json"
 
 /** 网关自身出站连接的标记。桌面容器没有 NET_ADMIN 能力，无法伪造。 */
 private const val GATEWAY_MARK = 8228
@@ -104,7 +106,10 @@ class DesktopSpecs {
             listOf("CMD", "pgrep", "-x", "plasmashell|xfce4-session"),
             Duration.ofSeconds(5), Duration.ofSeconds(3), 5, Duration.ofSeconds(180),
         ),
-        files = listOfNotNull(instance.keyringPassword?.takeIf { it.isNotEmpty() }?.let { ContainerFile(KEYRING_PATH, it, 0b100_100_100) }),
+        files = buildList {
+            instance.keyringPassword?.takeIf { it.isNotEmpty() }?.let { add(ContainerFile(KEYRING_PATH, it, 0b100_100_100)) }
+            DesktopRules.hardwareConfig(instance)?.let { add(ContainerFile(HARDWARE_PATH, it, 0b100_100_100)) }
+        },
     )
 
     private fun desktopEnv(instance: DesktopInstance): Map<String, String> = linkedMapOf(
@@ -138,7 +143,12 @@ class DesktopSpecs {
         "SELKIES_MICROPHONE_ON_START" to if (instance.microphone) "demand" else "false",
         "SELKIES_WEBCAM_ON_START" to if (instance.webcam) "demand" else "false",
         "TITLE" to instance.pageTitle,
-    )
+    ).apply {
+        if (instance.hardwareKey != null) {
+            put("GOLDCAGE_HARDWARE_FILE", HARDWARE_PATH)
+            put("GOLDCAGE_HARDWARE_ROOT", "/run/goldcage-hardware")
+        }
+    }
 
     /** sing-box 配置，结构与 `proxy/sing-box.json.example` 相同，出站换成数据库中的上游代理。 */
     fun singBoxConfig(instance: DesktopInstance): String {

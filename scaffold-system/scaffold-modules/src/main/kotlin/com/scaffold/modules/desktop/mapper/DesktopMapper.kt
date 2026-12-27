@@ -14,6 +14,16 @@ import org.apache.ibatis.annotations.Param
 import org.apache.ibatis.annotations.Select
 import org.apache.ibatis.annotations.Update
 
+const val HARDWARE_PREFIX = "desktop.hardware."
+
+/** 同一次读取取得桌面和参数的快照，状态刷新时不必为每台桌面再查一次。 */
+private const val WITH_HARDWARE = """
+    SELECT t.*, c.config_value AS hardware_json
+    FROM desktop_instance t
+    LEFT JOIN sys_config c ON lower(c.config_key) = '$HARDWARE_PREFIX' || t.hardware_key
+    WHERE t.deleted = 0
+"""
+
 /** 当前用户可见的桌面：按创建人（cu）的数据权限过滤，列表、实时推送和操作校验共用。 */
 private const val VISIBLE = """
         FROM desktop_instance t
@@ -50,7 +60,7 @@ interface DesktopMapper {
                t.lan_access AS "lanAccess", t.allowed_origins AS "allowedOrigins",
                t.login_user AS "loginUser", t.proxy_type AS "proxyType", t.proxy_host AS "proxyHost", t.proxy_port AS "proxyPort",
                t.proxy_username AS "proxyUsername", (COALESCE(t.proxy_password, '') != '') AS "proxyPasswordSet",
-               t.host_access AS "hostAccess", t.microphone, t.webcam,
+               t.host_access AS "hostAccess", t.microphone, t.webcam, t.hardware_key AS "hardwareKey",
                t.data_volume AS "dataVolume", t.import_sources AS "importSources",
                t.compose_project AS "composeProject", t.create_by AS "createBy",
                to_char(t.create_time, 'YYYY-MM-DD HH24:MI') AS "createTime",
@@ -76,11 +86,23 @@ interface DesktopMapper {
     @Select("<script>SELECT COUNT(*) $VISIBLE AND t.id = #{id}</script>")
     fun countVisible(@Param("id") id: Long, @Param("scope") scope: DataScopeCriteria): Long
 
-    @Select("SELECT * FROM desktop_instance WHERE deleted = 0 ORDER BY id")
+    @Select("$WITH_HARDWARE ORDER BY t.id")
     fun selectAll(): List<DesktopInstance>
 
-    @Select("SELECT * FROM desktop_instance WHERE id = #{id} AND deleted = 0")
+    @Select("$WITH_HARDWARE AND t.id = #{id}")
     fun selectById(@Param("id") id: Long): DesktopInstance?
+
+    /** 可以引用的硬件配置，只取标识和名称。参数键名不区分大小写，桌面保存的标识统一为小写。 */
+    @Select(
+        """
+        SELECT lower(substr(config_key, ${HARDWARE_PREFIX.length + 1})) AS "key", config_name AS "name"
+        FROM sys_config WHERE lower(config_key) LIKE '$HARDWARE_PREFIX%' ORDER BY 1
+        """
+    )
+    fun selectHardware(): List<Map<String, Any?>>
+
+    @Select("SELECT EXISTS(SELECT 1 FROM desktop_instance WHERE deleted = 0 AND hardware_key = #{key})")
+    fun referencesHardware(@Param("key") key: String): Boolean
 
     @Insert(
         """
@@ -88,7 +110,7 @@ interface DesktopMapper {
             instance_key, instance_name, remark, hostname, timezone, page_title, scale, memory_mb, cpu_limit,
             lan_access, allowed_origins, login_user, login_password, keyring_password,
             proxy_type, proxy_host, proxy_port, proxy_username, proxy_password, host_access, microphone, webcam,
-            data_volume, import_sources,
+            hardware_key, data_volume, import_sources,
             compose_project, applied_hash, desired_running, create_by, update_by)
         VALUES (
             #{row.instanceKey}, #{row.instanceName}, #{row.remark}, #{row.hostname}, #{row.timezone}, #{row.pageTitle},
@@ -96,7 +118,7 @@ interface DesktopMapper {
             #{row.lanAccess}, #{row.allowedOrigins}, #{row.loginUser}, #{row.loginPassword},
             #{row.keyringPassword}, #{row.proxyType}, #{row.proxyHost}, #{row.proxyPort}, #{row.proxyUsername}, #{row.proxyPassword},
             #{row.hostAccess}, #{row.microphone}, #{row.webcam},
-            #{row.dataVolume}, #{row.importSources},
+            #{row.hardwareKey}, #{row.dataVolume}, #{row.importSources},
             #{row.composeProject}, #{row.appliedHash}, #{row.desiredRunning}, #{operator}, #{operator})
         """
     )
@@ -113,7 +135,7 @@ interface DesktopMapper {
             allowed_origins = #{row.allowedOrigins}, login_user = #{row.loginUser}, login_password = #{row.loginPassword},
             proxy_type = #{row.proxyType}, proxy_host = #{row.proxyHost}, proxy_port = #{row.proxyPort},
             proxy_username = #{row.proxyUsername}, proxy_password = #{row.proxyPassword}, host_access = #{row.hostAccess},
-            microphone = #{row.microphone}, webcam = #{row.webcam}, update_by = #{operator}
+            microphone = #{row.microphone}, webcam = #{row.webcam}, hardware_key = #{row.hardwareKey}, update_by = #{operator}
         WHERE id = #{row.id} AND deleted = 0
         """
     )

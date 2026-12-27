@@ -121,6 +121,9 @@ class DesktopOperator(
     /** 关闭正在运行的桌面，返回原来是否在运行；网关不用停。 */
     private fun shutDown(operation: DesktopOperation, instance: DesktopInstance): Boolean {
         val desktop = monitor.containersOf(instance).desktop?.takeIf { it.running } ?: return false
+        // 备份或恢复后还要启动。镜像或引用的参数已无效时，先让用户修复，桌面保持运行。
+        monitor.requireDesktopImage(instance)
+        DesktopRules.hardwareConfig(instance)
         progress(operation, "正在关闭桌面")
         engine.stop(desktop.id, STOP_TIMEOUT)
         return true
@@ -157,7 +160,7 @@ class DesktopOperator(
         } catch (_: InterruptedException) {
             log.info("「{}」的{}因后端关闭而中断", instance.instanceName, kind.text)
         } catch (ex: Exception) {
-            val message = (ex as? EngineException)?.message ?: "系统内部错误，请查看后端日志"
+            val message = if (ex is EngineException || ex is BusinessException) ex.message else "系统内部错误，请查看后端日志"
             log.warn("「{}」{}失败：{}", instance.instanceName, kind.text, message, ex)
             mapper.updateError(instance.id, "${kind.text}失败：$message".take(MAX_ERROR))
         }
@@ -173,16 +176,14 @@ class DesktopOperator(
 
         progress(operation, "正在检查镜像")
         val desktopImage = monitor.desktopImage()
-        val localImage = engine.image(desktopImage)
-            ?: throw EngineException("本机没有桌面镜像 $desktopImage，请先在项目目录执行 docker build -t $desktopImage desktop")
-        if (!monitor.isDesktopImage(localImage)) throw EngineException("$desktopImage 不是本项目构建的桌面镜像，请检查参数 $PARAM_DESKTOP_IMAGE")
+        val localImage = monitor.requireDesktopImage(instance)
         val gatewayImage = monitor.gatewayImage()
+        val hash = specs.fingerprint(instance, desktopImage, gatewayImage)
         if (engine.imageId(gatewayImage) == null) {
             progress(operation, "正在拉取网关镜像")
             engine.pull(gatewayImage) { percent -> progress(operation, "正在拉取网关镜像 $percent%") }
         }
 
-        val hash = specs.fingerprint(instance, desktopImage, gatewayImage)
         var containers = monitor.containersOf(instance)
         val reusable = containers.complete && instance.appliedHash == hash && containers.desktop?.imageId == localImage.id
         if (!reusable) {

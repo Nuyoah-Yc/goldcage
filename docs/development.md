@@ -55,6 +55,10 @@ goldcage/
 
 集成验收时使用独立测试实例。先验证未登录请求返回 HTTP 401、正确密码可以进入 KDE 桌面。再打开 Chrome 的 `chrome://sandbox`，检查实际沙箱状态。最后验证 `box-check` 和 `box-update` 的输出及退出码。测试账号和生产数据应分开。
 
+构建桌面镜像后，运行 `bash tests/desktop-hardware.sh goldcage-desktop:3` 验证硬件查询。脚本使用临时离线容器，分别检查未配置时的默认行为、普通用户的 Bash 查询、程序直接读取 JSON 和通过环境变量访问硬件快照的结果。
+
+硬件采集器的测试只使用模拟数据。Windows 运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/hardware/test-collect.ps1`，Linux 运行 `python3 -B tools/hardware/test_collect.py`。
+
 ## 固定的版本
 
 管理后台的后端依赖由 Spring Boot 统一管理版本，`scaffold-system/pom.xml` 里另外覆盖了几个有安全更新的库。升级 Spring Boot 后，自带版本不低于覆盖的版本时，删掉对应的覆盖。前端依赖用 `npm audit --registry=https://registry.npmjs.org` 检查已知漏洞，国内镜像源不支持这个命令。

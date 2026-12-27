@@ -26,7 +26,7 @@ const SCOPES = [
 const SCALES = [{ label: '1 倍 · 普通屏', value: 1 }, { label: '2 倍 · 高分屏', value: 2 }]
 
 const emptyForm = () => ({
-  name: '', remark: '', hostname: '', timezone: '', pageTitle: 'Desktop', scale: 1,
+  name: '', remark: '', hostname: '', timezone: '', hardwareKey: '', pageTitle: 'Desktop', scale: 1,
   memoryGb: 6 as number | null, cpuLimit: null as number | null,
   scope: 'local', allowedOrigins: '',
   loginUser: 'desktop', loginPassword: '',
@@ -51,6 +51,14 @@ const dataOptions = computed<SelectOption[]>(() => [
   { label: '全新开始', value: 0 },
   ...(options.value?.retained ?? []).map(item => ({ label: `继续使用「${item.name}」保留的数据`, value: item.id })),
 ])
+
+const hardwareOptions = computed<SelectOption[]>(() => {
+  const listed = (options.value?.hardware ?? []).map(item => ({ label: item.key, value: item.key, hint: item.name }))
+  // 选项还没加载，或引用的参数已不存在时，也要显示原来的标识
+  const saved = props.row?.hardwareKey
+  const other = saved && !listed.some(item => item.value === saved) ? [{ label: options.value ? `${saved}（参数不存在）` : saved, value: saved }] : []
+  return [{ label: '默认', value: '', hint: '不使用硬件配置' }, ...other, ...listed]
+})
 
 /* ── 使用人 ── */
 const assignable = computed(() => hasPermission('desktop:instance:assign'))
@@ -82,6 +90,7 @@ watch(() => props.open, async (open) => {
   if (row) {
     Object.assign(form, {
       name: row.name, remark: row.remark ?? '', hostname: row.hostname, timezone: row.timezone, pageTitle: row.pageTitle, scale: row.scale,
+      hardwareKey: row.hardwareKey ?? '',
       memoryGb: row.memoryMb / 1024, cpuLimit: row.cpuLimit, scope: row.lanAccess ? 'lan' : 'local',
       allowedOrigins: row.allowedOrigins ?? '', loginUser: row.loginUser, proxyType: row.proxyType, proxyHost: row.proxyHost ?? '', proxyPort: row.proxyPort,
       proxyUsername: row.proxyUsername ?? '', hostAccess: row.hostAccess, microphone: row.microphone, webcam: row.webcam,
@@ -127,10 +136,11 @@ function check() {
 }
 
 function payload(): DesktopWriteRequest {
-  const { memoryGb, scope, clearProxyPassword, apply, retained, proxyPassword, cpuLimit, proxyPort, proxyHost, userIds, ...rest } = form
+  const { memoryGb, scope, clearProxyPassword, apply, retained, proxyPassword, cpuLimit, proxyPort, proxyHost, userIds, hardwareKey, ...rest } = form
   const direct = form.proxyType === 'direct'
   return {
     ...rest,
+    ...(hardwareKey === (props.row?.hardwareKey ?? '') ? {} : { hardwareKey }),
     memoryMb: Math.round(Number(memoryGb) * 1024),
     cpuLimit: cpuLimit ?? 0,
     lanAccess: scope === 'lan',
@@ -208,6 +218,9 @@ async function submit() {
       </Field>
       <Field label="时区" required group :error="errors.timezone">
         <Select v-model="form.timezone" :options="zones" filterable :invalid="!!errors.timezone" />
+      </Field>
+      <Field label="硬件配置标识" group span hint="在「参数配置」中导入后可以选择。重启后，桌面程序可读取 /etc/goldcage/hardware.json，也可在终端运行 box-hardware 查看。">
+        <Select v-model="form.hardwareKey" :options="hardwareOptions" filterable />
       </Field>
       <Field label="备注" span>
         <TextInput v-model="form.remark" multiline :rows="2" :maxlength="500" placeholder="只有管理员能看到" />
