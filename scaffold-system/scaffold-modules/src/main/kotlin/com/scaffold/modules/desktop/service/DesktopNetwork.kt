@@ -13,7 +13,7 @@ import java.time.Duration
 
 const val PARAM_NETWORK_IMAGE = "desktop.image.network"
 
-/** 与 `compose.admin.yaml` 里 zerotier 服务的镜像一致，启动过后台的电脑上不用再下载。 */
+/** 与 `compose.admin.yaml` 里 zerotier 服务的镜像一致，启用过虚拟网络服务的电脑上不用再下载。 */
 const val DEFAULT_NETWORK_IMAGE = "zyclonite/zerotier:router-1.16.2"
 
 /**

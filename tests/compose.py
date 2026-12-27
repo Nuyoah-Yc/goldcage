@@ -117,10 +117,16 @@ class ComposeTests(unittest.TestCase):
     def test_admin_console(self):
         # 管理后台不依赖 .env；对外只有后台网页和桌面入口两个端口，另有一个只监听本机的桌面入口；只有后端能访问 Docker。
         shutil.copyfile(ROOT / "compose.admin.yaml", self.directory / "compose.admin.yaml")
-        result = subprocess.run(["docker", "compose", "-f", "compose.admin.yaml", "config", "--format", "json"],
-                                env=self.env, cwd=self.directory, capture_output=True, timeout=30)
-        self.assertEqual(result.returncode, 0, "Admin Compose configuration failed")
-        model = json.loads(result.stdout)
+
+        def config(*options):
+            result = subprocess.run(["docker", "compose", "-f", "compose.admin.yaml", *options, "config", "--format", "json"],
+                                    env=self.env, cwd=self.directory, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, "Admin Compose configuration failed")
+            return json.loads(result.stdout)
+
+        # 虚拟网络服务默认不启动，也不能让其他服务依赖它；下面连同它一起检查。
+        self.assertEqual(sorted(config()["services"]), ["backend", "entry", "frontend", "postgres", "redis"])
+        model = config("--profile", "network")
         services = model["services"]
         published = {(name, port["host_ip"], port["published"], port["target"])
                      for name, service in services.items() for port in service.get("ports", [])}

@@ -67,8 +67,14 @@
 
 不在同一个局域网时，可以用 [ZeroTier](https://www.zerotier.com/download/) 把自己的电脑、手机和桌面放进同一个虚拟网络，在任何地方直接打开桌面，不需要公网 IP，也不用在路由器上开端口。
 
+虚拟网络服务默认不启动。要用时，先在项目目录运行一次下面的命令，之后它会随 Docker 自动启动：
+
+```bash
+docker compose -f compose.admin.yaml up -d --wait zerotier
+```
+
 1. 在「虚拟网络」里新增一个网络。网段留空会自动选择。
-2. 新增桌面时会默认加入。已有的桌面在编辑时选择，保存后立即生效，不用重启。
+2. 新增桌面时会默认加入。已有的桌面在编辑时选择，保存后立即生效，不用重启；接入后还没有重启过的桌面，要重启一次才会加入。
 3. 在要使用桌面的设备上安装 ZeroTier，用页面上的网络 ID 加入。
 4. 回到「虚拟网络」刷新，批准这台设备。也可以用「添加设备」提前登记设备 ID，设备一加入就能用。
 5. 在桌面详情或「我的桌面」里，点虚拟网络一栏的「打开」。证书是自签名的，每台桌面首次打开时浏览器会提示不安全。
@@ -82,9 +88,9 @@
 - 两端能直接连通时速度取决于各自的带宽；路由器不支持时会经 ZeroTier 的服务器中转，明显变慢。
 - 设备的「在线」表示最近几分钟内联系过虚拟网络服务，关机后不会马上变成离线，服务刚重启时也可能暂时显示离线。
 - 网段创建后不能修改。桌面使用网段前面的固定地址，其他设备从后一半自动分配。
-- 停止后台时虚拟网络服务保持运行。它停止后，已经连上的设备可以继续使用一段时间，但不能加入新设备。
+- 停止或更新后台时，虚拟网络服务保持原样。要更新它，再运行一次上面的命令；不再使用时，运行 `docker compose -f compose.admin.yaml stop zerotier`。它停止后，已经连上的设备可以继续使用一段时间，但不能加入新设备。
 - 网络和设备保存在数据卷 `goldcage-admin_zerotier-data` 里，不在数据库中。丢失后网络 ID 会全部改变，设备要重新加入。
-- ZeroTier 控制器从 1.16 起只允许非商业使用，用于商业用途前请阅读它的[许可证](https://github.com/zerotier/ZeroTierOne/blob/main/nonfree/LICENSE.md)。
+- ZeroTier 控制器从 1.16 起只允许非商业使用，所以默认不启动。公司、政府和非营利组织的使用，以及集成进其他产品或服务（免费的也算），都属于商业使用。启用前请阅读它的[许可证](https://github.com/zerotier/ZeroTierOne/blob/main/nonfree/LICENSE.md)。
 
 ## 状态说明
 
@@ -225,7 +231,7 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | --- | --- |
 | `GET /instances` | 分页列表，`keyword`、`status` 筛选；每行的 `runtime` 为实时状态，不含密码 |
 | `GET /instances/export` | 导出 Excel |
-| `GET /instances/options` | 桌面镜像是否已构建、可以继续使用的数据、可以加入的虚拟网络（服务不可用时为空）、新增时的默认值 |
+| `GET /instances/options` | 桌面镜像是否已构建、可以继续使用的数据、可以加入的虚拟网络（服务不可用，或没有新增和编辑桌面的权限时为空）、新增时的默认值 |
 | `POST /instances` | 新增，`start` 为 true 时立即启动 |
 | `PUT /instances/{id}` | 修改，未传的字段保持原值。返回 `restartRequired`，说明是否要重启才生效 |
 | `DELETE /instances/{id}?scope=` | 删除，`scope` 为 `RECORD`、`CONTAINER`（默认）或 `DATA` |

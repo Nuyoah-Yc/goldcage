@@ -94,7 +94,7 @@ class ZeroTierController(
     /** 每次都读文件：控制器可能比后端晚启动，重建后令牌也会变。 */
     private fun token(): String {
         val text = if (tokenFile.isBlank()) null else runCatching { Files.readString(Path.of(tokenFile)).trim() }.getOrNull()
-        return text?.ifEmpty { null } ?: throw ControllerException("虚拟网络服务还没有启动，请确认 zerotier 容器在运行")
+        return text?.ifEmpty { null } ?: throw ControllerException("虚拟网络服务还没有启用。请在项目目录运行 docker compose -f compose.admin.yaml up -d --wait zerotier，然后重试")
     }
 
     private companion object {

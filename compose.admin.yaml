@@ -7,7 +7,8 @@
 # Windows 双击 windows/admin.bat 即可完成以上步骤。
 #
 # 桌面容器由后端直接创建，不属于本编排：停止或更新管理后台不影响正在运行的桌面。
-# 虚拟网络（ZeroTier）只向外连接，不占用宿主机端口，也不影响宿主机上已经安装的 ZeroTier。
+# 虚拟网络（ZeroTier）默认不启动，要用时运行一次：docker compose -f compose.admin.yaml up -d --wait zerotier
+# 它只向外连接，不占用宿主机端口，也不影响宿主机上已经安装的 ZeroTier。
 # 对外只有两个端口：管理后台的网页（5173），以及全部桌面共用的入口（HTTPS 5443）。
 # 两者不能合并成一个：同一个端口下的网页能互相读取数据，桌面里的程序就可能拿到后台的登录凭证。
 
@@ -183,7 +184,9 @@ services:
 
   # 虚拟网络服务：ZeroTier 控制器，决定有哪些网络、哪些设备能加入，由后端通过接口管理。数据不经过它，停止后已经连上的设备不会马上断开。
   # 控制器从 1.16 起只允许非商业使用，见 https://github.com/zerotier/ZeroTierOne/blob/main/nonfree/LICENSE.md
+  # 所以默认不启动，由用的人自己决定；下载不了它的镜像时，后台也照常启动。指定名字启动一次后，会一直随 Docker 启动。
   zerotier:
+    profiles: [network]
     # 桌面加入虚拟网络时用同一个镜像，见参数 desktop.image.network
     image: zyclonite/zerotier:router-1.16.2
     logging: *logging

@@ -94,7 +94,7 @@ GoldCage 用 Docker 运行完整的 Linux 桌面，里面装好了 Claude、Code
 | 在电脑和桌面之间传文件 | 桌面网页左侧边栏的「文件」 |
 | 把桌面给别人用 | 新增用户，角色选「桌面用户」，再编辑桌面，把对方加为「使用人」。见[门户和「我的桌面」](docs/remote-desktop-admin.md#门户和我的桌面) |
 | 从手机或其他电脑打开 | 编辑桌面，把「谁可以打开」改为局域网，保存并重启。全部桌面共用 HTTPS 端口 5443 |
-| 在外面打开家里的桌面 | 在「虚拟网络」里新增网络，让桌面和自己的设备都加入。见[虚拟网络](docs/remote-desktop-admin.md#虚拟网络) |
+| 在外面打开家里的桌面 | 启用虚拟网络服务，新增一个网络，让桌面和自己的设备都加入。见[虚拟网络](docs/remote-desktop-admin.md#虚拟网络) |
 | 忘记 `admin` 的密码 | `windows\admin.bat reset-password`，macOS 和 Linux 换成对应脚本 |
 | 停止管理后台 | `windows\admin.bat stop`，正在运行的桌面不受影响 |
 
