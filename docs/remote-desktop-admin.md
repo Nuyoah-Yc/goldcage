@@ -22,7 +22,7 @@
 - 全部桌面共用一个 HTTPS 端口 5443，见[打开桌面的地址](#打开桌面的地址)。
 - 构建时连不上外网，多半是本机代理软件的虚拟地址段与 Docker 网络冲突。Docker Desktop 用户可以先设置 `BUILD_PROXY=http://http.docker.internal:3128`，`admin.bat` 已默认这样做。国内网络还可以设置 `MAVEN_MIRROR_URL` 和 `NPM_REGISTRY`，写法见 `compose.admin.yaml`。
 - 桌面备份默认存在项目目录的 `backups` 文件夹。换位置时，设置环境变量 `ADMIN_BACKUP_DIR`（绝对路径）再启动。
-- 数据在 `goldcage-admin_postgres-data` 和 `goldcage-admin_backend-data` 两个数据卷里。桌面的登录密码、代理密码、钥匙环口令和虚拟网络的设备密钥以明文存在数据库中，请像保护 `.env` 一样保护数据库和它的备份。
+- 数据在 `goldcage-admin_postgres-data` 和 `goldcage-admin_backend-data` 两个数据卷里。桌面的登录密码、代理密码、订阅链接、钥匙环口令和虚拟网络的设备密钥以明文存在数据库中，请像保护 `.env` 一样保护数据库和它的备份。
 
 ## 门户和「我的桌面」
 
@@ -63,6 +63,29 @@
 - 全部桌面共用一个地址，浏览器会把它们当成同一个网站。如果一台桌面被入侵，它的网页可能影响同一个浏览器里打开的其他桌面。所以不要把互不信任的人用的桌面放在同一套后台里。管理后台使用单独的端口，不受影响。
 - 升级到统一入口之前创建的桌面，在重启之前仍使用原来的端口，重启后改用上面的地址，旧地址失效。
 
+## 上网方式
+
+每台桌面单独设置，在新增或编辑桌面的「访问与网络」里选择：
+
+| 方式 | 说明 |
+| --- | --- |
+| 订阅 | 填机场的 Clash 或 V2Ray 订阅链接，选择节点。每台桌面有自己的订阅和节点，互不影响 |
+| 上游代理 | 填已有的 SOCKS5 或 HTTP 代理，如宿主机上的代理软件 |
+| 直连 | 不经过代理，网站会看到本机的公网 IP |
+
+使用订阅：
+
+1. 粘贴订阅链接，点「读取节点」。后台用临时容器下载订阅并测试每个节点，通常几秒完成，最长约一分钟。链接有问题时直接说明原因。
+2. 选择节点。「自动选择」使用延迟最低的节点，它断开时换到其他可用的节点。选了具体节点就一直用它，连不上，或者更新订阅后它不在里面了，桌面就断网，不会换到别的节点。它恢复后，桌面约半分钟内自动恢复上网。
+3. 保存。只换节点时立即生效，不用重启；换了链接或上网方式，要重启桌面才生效。
+
+桌面运行时，详情里显示当前节点和延迟、可用节点数、流量、到期时间和上次更新的时间。流量和到期时间由机场提供，没有提供时不显示。在那里也可以换节点、重新测速和更新订阅。订阅每 12 小时自动更新，节点每 10 分钟测速一次。
+
+- 链接必须以 `https://` 开头。拿到链接的人可以使用整个订阅，所以保存后页面只显示域名，操作日志和报错里也不出现完整链接。编辑时留空表示不修改。
+- 订阅由这台电脑直接下载，不经过代理。下载不了时，运行中的桌面继续使用原来的节点；启动时还没有节点的桌面可以打开，但不能上网，卡片上会说明；mihomo 会自己重试，下载成功后仍使用选定的节点。
+- 只使用订阅里的节点，不使用其中的分流规则。桌面的全部外网流量都走选定的节点。
+- 第一次使用订阅时要下载 mihomo 镜像，约 40 MB。每台使用订阅的桌面多一个容器，占用几十 MB 内存。
+
 ## 虚拟网络
 
 不在同一个局域网时，可以用 [ZeroTier](https://www.zerotier.com/download/) 把自己的电脑、手机和桌面放进同一个虚拟网络，在任何地方直接打开桌面，不需要公网 IP，也不用在路由器上开端口。
@@ -101,7 +124,7 @@ docker compose -f compose.admin.yaml up -d --wait zerotier
 | 未创建 | 数据库里有配置，还没有容器。点「启动」时创建 |
 | 启动中 | 正在创建或等待就绪，卡片上显示当前步骤。首次启动要在线安装 Claude Code，通常需要一到几分钟，可以随时取消 |
 | 运行中 | 网关和桌面都通过健康检查，网页已确认要求登录 |
-| 异常 | 有一个容器退出、没有响应，或网关单独重启过导致桌面断网。卡片上说明原因，重启桌面即可恢复 |
+| 异常 | 有一个容器退出、没有响应或被删除（包括订阅代理），或网关单独重启过导致桌面断网。卡片上说明原因，重启桌面即可恢复 |
 | 已停止 | 容器还在，再次启动会直接复用 |
 | 备份中 | 桌面已关闭，正在保存数据，完成后恢复原来的运行状态。点「停止」可以放弃这次备份，桌面保持关闭 |
 | 恢复中 | 正在用备份覆盖数据，不能中途取消 |
@@ -183,7 +206,7 @@ hardware = json.loads(Path(path).read_text(encoding="utf-8")) if path else {}
 | 类型 | 什么时候告警 |
 | --- | --- |
 | 桌面异常 | 桌面或网关退出、没有响应，启动、重启、备份等操作失败，或没有人操作却超过 10 分钟没有就绪。自己停止的桌面不算 |
-| 桌面无法上网 | 从运行中的桌面访问公网失败，多半是上游代理断开。每 5 分钟检测一次，可以在设置里关闭 |
+| 桌面无法上网 | 从运行中的桌面访问公网失败，多半是上游代理或订阅的节点断开。每 5 分钟检测一次，可以在设置里关闭 |
 | 桌面网页打不开 | `entry` 服务没有运行，或没有接通桌面的网络 |
 | 磁盘空间不足 | Docker 数据所在的磁盘或备份所在的磁盘，剩余低于设定值，默认 20 GB |
 | Docker、Redis、数据库连不上 | 数据库断开期间记录写不进去，会先推送，恢复后补一条记录 |
@@ -239,14 +262,15 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 
 - 接入后可以直接启停。修改配置并重启时，后端会移除原来的 Compose 容器，按数据库的配置重建，改用统一入口，原来的端口不再使用。用户数据的数据卷沿用原来的，其余目录合并进来；用户数据原来在宿主机文件夹时，复制到新的数据卷。
 - 接入后不要再运行 `start` 脚本或 `docker compose up`，否则会再创建一套容器并争用端口。
-- 使用内置 Mihomo 容器（`COMPOSE_PROFILES=mihomo`）的桌面，上游代理地址是只在原项目内可用的 `mihomo`。重建前请先改成宿主机或局域网上的代理。`MIHOMO_WINDOWS=1` 的独立模式不受影响，但仍需用原来的脚本启动 Mihomo。
+- 使用内置 Mihomo 容器（`COMPOSE_PROFILES=mihomo`）的桌面，上游代理地址是只在原项目内可用的 `mihomo`。重建前请先改成订阅，或宿主机、局域网上的代理。`MIHOMO_WINDOWS=1` 的独立模式不受影响，但仍需用原来的脚本启动 Mihomo。
 
 ## 网络与隔离
 
-每台桌面由两个容器组成，加入虚拟网络后再多一个，使用各自独立的 Docker 网络：
+每台桌面由网关和桌面两个容器组成，使用订阅或加入虚拟网络时各再多一个，使用各自独立的 Docker 网络：
 
 - **网关**：sing-box 用 TUN 接管全部流量并转发到上游代理，拥有 `NET_ADMIN`。
 - **桌面**：共用网关的网络，没有任何额外能力，不挂载 `docker.sock`。
+- **订阅代理**：只有使用订阅的桌面才有。mihomo 下载订阅、测速并连接节点，网关把它当作上游代理。没有节点可用，或选定的节点不在订阅里时拒绝连接，不会改走直连或别的节点。它的控制接口只监听容器自己的 `127.0.0.1`，桌面和其他容器都连不上，后端用在容器内执行命令的方式访问。
 - **虚拟网络**：运行 ZeroTier，把设备发来的连接转给桌面，拥有 `NET_ADMIN`。它有自己的网络，只转发这一个方向，网关的规则不需要为它放行。它出问题时，桌面的其他功能不受影响。
 
 每个容器各自最多创建 16384 个进程和线程，防止失控的程序拖垮整台宿主机。升级前创建的桌面，下次启动或重启时生效。
@@ -255,7 +279,7 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 
 「访问宿主机」关闭时，网关加载一组 nftables 规则：除了 sing-box 自己的连接和网页访问的回包，其他流量不能绕过 TUN。同时 sing-box 拒绝访问局域网地址。桌面没有 `NET_ADMIN`，改不了这些规则。
 
-选择「直连」时不经过代理，网站会看到本机的公网 IP。
+使用订阅并允许「访问宿主机」时，局域网地址由网关直接连接，其他流量仍走节点。
 
 代理地址填域名时，由网关直接向 `1.1.1.1` 查询，不经过代理。开着 TUN 模式且使用虚拟地址（fake-ip）的代理软件可能让这个域名解析到容器连不上的地址，这时请改填 IP 或 `host.docker.internal`。
 
@@ -266,8 +290,8 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | 权限码 | 说明 |
 | --- | --- |
 | `desktop:instance:list` | 查看桌面列表、配置和实时状态 |
-| `desktop:instance:add` / `edit` / `remove` | 新增、编辑、删除 |
-| `desktop:instance:operate` | 启动、停止、重启、网络检测 |
+| `desktop:instance:add` / `edit` / `remove` | 新增、编辑、删除。读取订阅的节点需要新增或编辑权限，换节点需要编辑权限 |
+| `desktop:instance:operate` | 启动、停止、重启、网络检测，订阅的测速和更新 |
 | `desktop:instance:connect` | 打开桌面、查看登录密码，每次都记入操作日志 |
 | `desktop:instance:screen` | 查看画面预览 |
 | `desktop:instance:log` | 查看容器日志 |
@@ -303,6 +327,9 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | `POST /instances/{id}/start`、`stop`、`restart` | 提交操作后立即返回，进度看实时状态 |
 | `POST /instances/{id}/connection` | 登录信息 |
 | `POST /instances/{id}/network-check` | 从桌面内访问公网，返回是否可用和耗时 |
+| `POST /subscription/preview` | 保存之前读取订阅，返回节点、延迟和流量。`url` 为新链接；不传时用桌面 `id` 已保存的 |
+| `GET /instances/{id}/subscription` | 正在使用的节点、各节点的延迟和流量；桌面没有在运行，或没有使用订阅时为空 |
+| `POST /instances/{id}/subscription/test`、`refresh` | 重新测速，重新下载订阅；完成后返回最新状态。测速最多等 12 秒，`untested` 是还没有新结果的节点数 |
 | `GET /instances/{id}/logs?target=&tail=` | 日志，`target` 为 `desktop`、`gateway` 或 `network` |
 | `GET /instances/{id}/screen` | 当前画面缩略图（JPEG） |
 | `POST /instances/{id}/backup` | 备份，`remark` 可选；提交后立即返回 |
@@ -312,6 +339,8 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | `GET /adoption`、`POST /adoption` | 可接入的桌面，执行接入 |
 
 新增和修改桌面时，`userIds` 是使用人的用户主键，整体替换，不传表示不变；`networkId` 是要加入的虚拟网络，空字符串表示退出。
+
+上网方式用 `proxyType` 设置，取值为 `subscription`、`socks5`、`http` 或 `direct`；使用订阅时传 `subscriptionUrl` 和 `proxyNode`，`proxyNode` 为空字符串表示自动选择。换节点也用修改接口，只传 `proxyNode` 即可。
 
 创建时可传 `{"name":"实验桌面","hardwareKey":"lab01","start":true}`。编辑时不传 `hardwareKey` 则保留原标识，传空字符串解除关联。新增、修改硬件参数沿用 `/api/system/configs` 的权限，参数值为采集器生成的 JSON，最多 8192 个字符。桌面列表只返回标识。
 
@@ -336,7 +365,7 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 
 故障告警的接口前缀是 `/api/alerts`：`GET /` 分页列表，用 `state`（`open` 未恢复、`resolved` 已恢复）、`kind`、`keyword`、`startDate`、`endDate` 筛选；`GET /open` 未恢复的数量和最近几条；`GET /setting`、`PUT /setting` 读取和修改设置，`POST /setting/test` 发送测试消息。
 
-桌面镜像、网关镜像、虚拟网络镜像，以及新增桌面时的默认代理和内存在「参数配置」中修改，键名以 `desktop.` 开头。镜像由全部桌面共用，修改桌面和网关镜像后各桌面会提示重启生效，虚拟网络镜像会自动更换。
+桌面镜像、网关镜像、订阅代理镜像、虚拟网络镜像，以及新增桌面时的默认代理和内存在「参数配置」中修改，键名以 `desktop.` 开头。镜像由全部桌面共用，修改桌面、网关和订阅代理镜像后，用到它的桌面会提示重启生效，虚拟网络镜像会自动更换。
 
 ## 代码位置
 
@@ -346,6 +375,7 @@ docker run --rm -v 数据卷名:/config -v "$PWD/backups/备份文件夹:/bak:ro
 | 后端模块 | `scaffold-system/scaffold-modules/src/main/kotlin/com/scaffold/modules/desktop` |
 | 配置换算成容器参数 | `service/DesktopSpecs.kt`，环境变量与根目录 `compose.yaml` 对应，两边要同步修改 |
 | 启停流程、自动恢复 | `service/DesktopOperator.kt` |
+| 订阅 | 读取节点、测速、切换在 `service/DesktopSubscriptions.kt`，状态和报错的说明在 `domain/Subscriptions.kt`，mihomo 配置在 `service/DesktopSpecs.kt` |
 | 统一入口 | 转发规则在根目录 `entry`，接入网络和生成地址在 `service/DesktopEntry.kt` |
 | 虚拟网络 | 网络和设备在 `scaffold-modules/.../modules/network`，其中 `service/ZeroTierController.kt` 调用控制器；桌面的加入和退出在 `service/DesktopNetwork.kt`；前端在 `scaffold-vue/src/modules/network` |
 | 备份与恢复 | `service/DesktopBackups.kt` |

@@ -12,7 +12,7 @@ import { fetchAllPages } from '@/utils/pages'
 import { desktopApi, type AdoptionCandidate, type DesktopAction, type DesktopRow, type DesktopStatus } from '../../api'
 import { useDesktopRuntime } from '../../runtime'
 import { isSubmitting, openDesktop, operate, operateAll } from '../../actions'
-import { allowedActions, formatGb, formatUptime, STATUS, userNames } from '../../utils/format'
+import { allowedActions, formatGb, formatUptime, proxyText, STATUS, userNames } from '../../utils/format'
 import AdoptDialog from '../../components/AdoptDialog.vue'
 import DesktopCard from '../../components/DesktopCard.vue'
 import DesktopDrawer from '../../components/DesktopDrawer.vue'
@@ -245,7 +245,7 @@ const usageText = (row: DesktopRow) => runtimeOf(row)?.usage ?? null
     </template>
     <template #cell-users="{ row }"><span class="muted">{{ userNames(row.users) || '—' }}</span></template>
     <template #cell-scope="{ row }"><span class="muted">{{ row.lanAccess ? '局域网' : '仅本机' }}</span></template>
-    <template #cell-proxy="{ row }"><span class="muted">{{ row.proxyType === 'direct' ? '直连' : `${row.proxyHost}:${row.proxyPort}` }}</span></template>
+    <template #cell-proxy="{ row }"><span class="muted">{{ proxyText(row) }}</span></template>
     <template #cell-uptime="{ row }"><span class="tnum soft">{{ formatUptime(runtimeOf(row)?.startedAt ?? null, now) || '—' }}</span></template>
     <template #cell-createTime="{ row }"><span class="tnum soft">{{ row.createTime }}</span></template>
     <template #cell-actions="{ row }">
@@ -259,8 +259,8 @@ const usageText = (row: DesktopRow) => runtimeOf(row)?.usage ?? null
       </div>
     </template>
 
-    <DesktopDrawer :row="detail" :runtime="detail ? runtimeOf(detail) : null" :history="detail ? histories.get(detail.id) : undefined" :now="now" @close="detailId = null" @edit="openForm(detail)" />
-    <DesktopForm :open="formOpen" :row="editing" :running="editing ? statusOf(editing) === 'running' : false" @close="formOpen = false" @saved="reload" />
+    <DesktopDrawer :row="detail" :runtime="detail ? runtimeOf(detail) : null" :history="detail ? histories.get(detail.id) : undefined" :now="now" @close="detailId = null" @edit="openForm(detail)" @changed="reload" />
+    <DesktopForm :open="formOpen" :row="editing" :running="editing ? statusOf(editing) === 'running' : false" :applied="editing ? !runtimeOf(editing)?.pendingRestart : false" @close="formOpen = false" @saved="reload" />
     <RemoveDialog :row="removing" @close="removing = null" @submitted="detailId = null" />
     <AdoptDialog :open="adopting" :candidates="candidates" @close="adopting = false" @adopted="reload" />
   </ListPage>

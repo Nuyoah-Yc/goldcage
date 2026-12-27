@@ -48,10 +48,24 @@ class DesktopRuntimeTest {
     @Test
     fun virtualNetworkHasItsOwnState() {
         val up = container("running", "healthy")
-        assertThat(resolveStatus(DesktopContainers(up, up, container("exited"))).status).isEqualTo(DesktopStatus.RUNNING)
-        assertThat(DesktopContainers(null, null, up).complete).isFalse()
+        assertThat(resolveStatus(DesktopContainers(up, up, network = container("exited"))).status).isEqualTo(DesktopStatus.RUNNING)
+        assertThat(DesktopContainers(null, null, network = up).complete).isFalse()
         assertThat(listOf(null, container("exited"), container("running", "starting"), up, container("running", "unhealthy"), container("restarting")).map(::networkState))
             .containsExactly(NetworkState.OFF, NetworkState.OFF, NetworkState.CONNECTING, NetworkState.CONNECTED, NetworkState.FAILED, NetworkState.FAILED)
+    }
+
+    @Test
+    fun brokenSubscriptionProxyIsReported() {
+        val up = container("running", "healthy")
+        fun reason(proxy: ContainerSnapshot) = resolveStatus(DesktopContainers(up, up, proxy)).let { it.status to it.reason?.substringBefore('，') }
+
+        assertThat(reason(up)).isEqualTo(DesktopStatus.RUNNING to null)
+        assertThat(reason(container("exited"))).isEqualTo(DesktopStatus.ERROR to "订阅代理已停止")
+        assertThat(reason(container("running", "unhealthy"))).isEqualTo(DesktopStatus.ERROR to "订阅代理没有响应")
+        assertThat(resolveStatus(DesktopContainers(up, up, null, proxyMissing = true)).let { it.status to it.reason?.substringBefore('，') })
+            .isEqualTo(DesktopStatus.ERROR to "订阅代理容器不存在")
+        // 先停桌面再停代理，停止过程中不算异常
+        assertThat(resolveStatus(DesktopContainers(container("exited"), container("exited"), up)).status).isEqualTo(DesktopStatus.STOPPED)
     }
 
     @Test

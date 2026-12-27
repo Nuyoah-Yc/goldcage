@@ -1,5 +1,6 @@
 import { formatSize } from '../../../utils/file.ts'
-import type { DesktopNetwork, DesktopStatus } from '../api.ts'
+import type { SelectOption } from '../../../components/ui'
+import type { DesktopNetwork, DesktopRow, DesktopStatus, ProxyNode, SubscriptionView } from '../api.ts'
 
 export interface StatusMeta {
   label: string
@@ -90,6 +91,48 @@ export function sparkPath(values: number[], max: number, size = 60) {
   const points = values.map((v, i) => `${(start + i * step).toFixed(2)},${(100 - (Math.min(Math.max(v, 0), max) / (max || 1)) * 100).toFixed(2)}`)
   const line = `M${points.join(' L')}`
   return { line, area: `${line} L100,100 L${start.toFixed(2)},100 Z` }
+}
+
+type ProxyFields = Pick<DesktopRow, 'proxyType' | 'proxyHost' | 'proxyPort' | 'proxyNode'>
+
+/** 上网方式，用在卡片和列表里 */
+export function proxyText(row: ProxyFields) {
+  if (row.proxyType === 'direct') return '直连'
+  if (row.proxyType === 'subscription') return `订阅 · ${row.proxyNode ?? '自动选择'}`
+  return `${row.proxyHost}:${row.proxyPort}`
+}
+
+export const delayText = (node: ProxyNode) => (node.delayMs !== null ? `${node.delayMs} ms` : node.tested ? '连不上' : '未测速')
+
+/** 节点选项：自动选择在最前，其余按延迟从低到高，连不上的在最后；选定的节点不在订阅里时也要显示出来 */
+export function nodeOptions(nodes: ProxyNode[], selected: string): SelectOption[] {
+  const rank = (node: ProxyNode) => node.delayMs ?? (node.tested ? Infinity : Number.MAX_SAFE_INTEGER)
+  const sorted = [...nodes].sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)))
+  const missing = selected && !nodes.some(node => node.name === selected)
+  return [
+    { label: '自动选择延迟最低的节点', value: '' },
+    ...(missing ? [{ label: selected, value: selected, hint: nodes.length ? '不在订阅里' : undefined }] : []),
+    ...sorted.map(node => ({ label: node.name, value: node.name, hint: `${node.type} · ${delayText(node)}` })),
+  ]
+}
+
+const localTime = (iso: string) => {
+  const date = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return { day: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`, minute: `${pad(date.getHours())}:${pad(date.getMinutes())}` }
+}
+
+/** 订阅的概况；机场没有提供的内容不显示 */
+export function subscriptionFacts(view: SubscriptionView, now = Date.now()) {
+  const usable = view.nodes.filter(node => node.delayMs !== null).length
+  const facts = [{ label: '节点', value: `${usable} 个可用 / 共 ${view.nodes.length} 个` }]
+  if (view.usedBytes !== null) facts.push({ label: '流量', value: view.totalBytes ? `已用 ${formatSize(view.usedBytes)} / ${formatSize(view.totalBytes)}` : `已用 ${formatSize(view.usedBytes)}` })
+  if (view.expiresAt) {
+    const days = Math.ceil((Date.parse(view.expiresAt) - now) / 86_400_000)
+    facts.push({ label: '到期', value: `${localTime(view.expiresAt).day}${days > 0 ? `（还有 ${days} 天）` : '（已到期）'}` })
+  }
+  if (view.updatedAt) facts.push({ label: '更新', value: Object.values(localTime(view.updatedAt)).join(' ') })
+  return facts
 }
 
 /** 使用人的名字，多个用顿号隔开；没有分配时为空 */

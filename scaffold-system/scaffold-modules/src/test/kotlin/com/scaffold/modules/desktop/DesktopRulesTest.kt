@@ -86,6 +86,8 @@ class DesktopRulesTest {
             "代理地址" to { proxyHost = "bad host" },
             "代理端口" to { proxyPort = 0 },
             "代理类型" to { proxyType = "vmess" },
+            "没有订阅链接" to { proxyType = ProxyType.SUBSCRIPTION },
+            "节点名称" to { proxyType = ProxyType.SUBSCRIPTION; subscriptionUrl = "https://sub.example.com/a"; proxyNode = "换\n行" },
             "来源" to { allowedOrigins = "javascript:alert(1)" },
             "数据卷" to { dataVolume = "D:/desktop/data" },
         )
@@ -93,6 +95,35 @@ class DesktopRulesTest {
             assertThatThrownBy { DesktopRules.validate(sampleInstance().apply(change)) }.describedAs(label).isInstanceOf(BusinessException::class.java)
         }
         assertThatCode { DesktopRules.validate(sampleInstance().apply { proxyType = ProxyType.DIRECT; proxyHost = null; proxyPort = null }) }.doesNotThrowAnyException()
+    }
+
+    @Test
+    fun subscriptionLinksMustBeHttpsAndAreNeverRepeatedInMessages() {
+        for (url in listOf("https://sub.example.com/link?token=abc&flag=clash", "https://1.2.3.4:8443/s/token", "https://sub.example.com", "https://sub.example.com/订阅#备注")) {
+            assertThat(DesktopRules.requireSubscriptionUrl(url)).isEqualTo(url)
+        }
+        for (url in listOf(null, "", "http://sub.example.com/secret", "https://user:secret@sub.example.com/", "https://sub.example.com/a secret", "vless://secret", "https://a.com/secret" + "x".repeat(2048))) {
+            assertThatThrownBy { DesktopRules.requireSubscriptionUrl(url) }.describedAs(url).isInstanceOf(BusinessException::class.java)
+                .extracting { it.message.orEmpty() }.asString().doesNotContain("secret")
+        }
+    }
+
+    @Test
+    fun changingTheSubscriptionResetsTheNode() {
+        val row = sampleInstance().apply { proxyType = ProxyType.SUBSCRIPTION; subscriptionUrl = "https://a.example.com/1"; proxyNode = "香港 01" }
+
+        // 页面拿不到原来的链接，留空表示不变
+        DesktopRules.merge(row, DesktopWriteRequest(subscriptionUrl = " "))
+        DesktopRules.merge(row, DesktopWriteRequest(subscriptionUrl = "https://a.example.com/1"))
+        assertThat(row.subscriptionUrl to row.proxyNode).isEqualTo("https://a.example.com/1" to "香港 01")
+
+        DesktopRules.merge(row, DesktopWriteRequest(subscriptionUrl = " https://b.example.com/2 "))
+        assertThat(row.subscriptionUrl to row.proxyNode).isEqualTo("https://b.example.com/2" to null)
+
+        DesktopRules.merge(row, DesktopWriteRequest(subscriptionUrl = "https://c.example.com/3", proxyNode = "日本 02"))
+        assertThat(row.proxyNode).isEqualTo("日本 02")
+        DesktopRules.merge(row, DesktopWriteRequest(proxyNode = ""))
+        assertThat(row.proxyNode).isNull()
     }
 
     @Test

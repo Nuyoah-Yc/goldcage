@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonValue
 import com.scaffold.modules.desktop.engine.ContainerSnapshot
 import java.time.Instant
 
-/** 桌面的整体状态，由网关和桌面两个容器的状态、正在执行的操作共同得出。 */
+/** 桌面的整体状态，由各个容器的状态、正在执行的操作共同得出。 */
 enum class DesktopStatus(@get:JsonValue val code: String, val text: String) {
     NOT_CREATED("not_created", "未创建"),
     STARTING("starting", "启动中"),
@@ -32,9 +32,22 @@ enum class OperationKind(val status: DesktopStatus, val text: String) {
     RESTORE(DesktopStatus.RESTORING, "恢复"),
 }
 
-/** 一台桌面的容器；尚未创建的为 null。[network] 连接虚拟网络，没有它桌面照常使用，所以不算在 [all] 里。 */
-data class DesktopContainers(val gateway: ContainerSnapshot?, val desktop: ContainerSnapshot?, val network: ContainerSnapshot? = null) {
-    val all: List<ContainerSnapshot> get() = listOfNotNull(desktop, gateway)
+/**
+ * 一台桌面的容器；尚未创建的为 null。
+ *
+ * @property proxy 只有通过订阅上网的桌面才有
+ * @property proxyMissing 现在的网关要用订阅代理，但它被删除了
+ * @property network 连接虚拟网络；没有它桌面照常使用，所以不算在 [all] 里
+ */
+data class DesktopContainers(
+    val gateway: ContainerSnapshot?,
+    val desktop: ContainerSnapshot?,
+    val proxy: ContainerSnapshot? = null,
+    val proxyMissing: Boolean = false,
+    val network: ContainerSnapshot? = null,
+) {
+    /** 按停止和删除的先后排列。 */
+    val all: List<ContainerSnapshot> get() = listOfNotNull(desktop, gateway, proxy)
     val complete: Boolean get() = gateway != null && desktop != null
 }
 
@@ -50,6 +63,7 @@ fun networkDetached(gateway: ContainerSnapshot, desktop: ContainerSnapshot): Boo
 fun resolveStatus(containers: DesktopContainers): ResolvedStatus {
     val gateway = containers.gateway
     val desktop = containers.desktop
+    val proxy = containers.proxy
     if (gateway == null && desktop == null) return ResolvedStatus(DesktopStatus.NOT_CREATED)
     if (gateway == null) return ResolvedStatus(DesktopStatus.ERROR, "网关容器不存在，请重新启动桌面")
     if (desktop == null) return ResolvedStatus(DesktopStatus.ERROR, "桌面容器不存在，请重新启动桌面")
@@ -61,6 +75,9 @@ fun resolveStatus(containers: DesktopContainers): ResolvedStatus {
         !gateway.running -> ResolvedStatus(DesktopStatus.ERROR, "网关已停止，桌面无法联网，请重启桌面")
         !desktop.running -> ResolvedStatus(DesktopStatus.ERROR, desktop.error ?: "桌面容器已退出（退出码 ${desktop.exitCode ?: "未知"}）")
         networkDetached(gateway, desktop) -> ResolvedStatus(DesktopStatus.ERROR, "网关单独重启过，桌面已断网，约一分钟内会自动重启桌面")
+        containers.proxyMissing -> ResolvedStatus(DesktopStatus.ERROR, "订阅代理容器不存在，桌面无法联网，请重启桌面")
+        proxy != null && !proxy.running -> ResolvedStatus(DesktopStatus.ERROR, "订阅代理已停止，桌面无法联网，请重启桌面")
+        proxy?.health == "unhealthy" -> ResolvedStatus(DesktopStatus.ERROR, "订阅代理没有响应，请重启桌面")
         gateway.health == "unhealthy" -> ResolvedStatus(DesktopStatus.ERROR, "网关未就绪，请检查上游代理配置")
         desktop.health == "unhealthy" -> ResolvedStatus(DesktopStatus.ERROR, "桌面会话没有响应，可查看日志或重启桌面")
         gateway.healthy && desktop.healthy -> ResolvedStatus(DesktopStatus.RUNNING)
@@ -130,6 +147,7 @@ data class UsageView(
  * @property imageOutdated 镜像已重新构建，重启后才使用新镜像
  * @property endpoint 访问地址；连不上 Docker 时为空
  * @property network 在虚拟网络里的地址；没有加入时为空
+ * @property proxy 订阅代理的容器；用其他方式上网的桌面为空
  */
 data class RuntimeView(
     val id: Long,
@@ -144,6 +162,7 @@ data class RuntimeView(
     val network: DesktopNetworkView? = null,
     val gateway: ContainerView? = null,
     val desktop: ContainerView? = null,
+    val proxy: ContainerView? = null,
     val usage: UsageView? = null,
 )
 

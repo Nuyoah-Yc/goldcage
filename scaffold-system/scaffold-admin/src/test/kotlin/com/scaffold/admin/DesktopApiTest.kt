@@ -716,6 +716,259 @@ class DesktopApiTest {
         assertThat(engine.queries.map { it["goldcage.desktop.key"] }).doesNotContainAnyElementsOf(keys)
     }
 
+    // ── 订阅 ──
+
+    @Test
+    fun subscribedDesktopRunsItsOwnProxyAndNeverShowsTheLink() {
+        val id = create("name" to "订阅", "proxyType" to "subscription", "subscriptionUrl" to LINK, "proxyNode" to "日本 02", "start" to true)
+        await(id, "running")
+        val other = create("name" to "另一台", "proxyType" to "subscription", "subscriptionUrl" to "https://other.example.com/x", "start" to true)
+        await(other, "running")
+
+        assertThat(roles(id)).containsExactlyInAnyOrder("gateway", "desktop", "proxy")
+        val key = row(id)["instanceKey"]
+        assertThat(engine.specs.getValue(proxyOf(id).id).networkMode).isEqualTo("goldcage-$key")
+        assertThat(row(id)).containsEntry("subscriptionHost", "sub.example.com").containsEntry("proxyNode", "日本 02")
+        assertThat(runtime(id)["proxy"]).isNotNull()
+
+        // 每台桌面的订阅和节点互不影响
+        assertThat(subscription(id)).containsEntry("current", "日本 02").containsEntry("problem", null).containsEntry("totalBytes", 100)
+        assertThat(subscription(other)).containsEntry("current", "🇭🇰 香港 01")
+        assertThat(nodes(subscription(id))).isEqualTo(mapOf("🇭🇰 香港 01" to 80, "日本 02" to 120, "断开" to null))
+
+        // 链接相当于订阅的密码：接口、导出和操作日志都不能出现
+        update(id, "subscriptionUrl" to LINK, "remark" to "没有换订阅")
+        assertThat(row(id)).containsEntry("proxyNode", "日本 02")
+        val logged = jdbcTemplate.queryForList("SELECT request_params FROM sys_oper_log WHERE module = '远程桌面管理' ORDER BY id DESC LIMIT 5", String::class.java)
+        val exported = restTemplate.getSheet("/api/desktop/instances/export", admin)
+        assertThat("${row(id)} ${runtime(id)} ${subscription(id)} ${options()} $logged $exported").contains("没有换订阅", "订阅 sub.example.com · 日本 02").doesNotContain("secret")
+    }
+
+    /** 用户选定节点往往是为了固定的出口 IP：节点用不了时宁可断网，也不能悄悄换成别的。 */
+    @Test
+    fun chosenNodeIsNeverReplacedByAnother() {
+        val id = create("name" to "固定节点", "proxyType" to "subscription", "subscriptionUrl" to LINK, "proxyNode" to "日本 02", "start" to true)
+        await(id, "running")
+        assertThat(subscription(id)).containsEntry("current", "日本 02")
+
+        // mihomo 自动更新订阅后节点消失：断网并在卡片上提醒
+        engine.networkStatus = "000 0.000"
+        engine.mihomo.nodes = mapOf("🇭🇰 香港 01" to 80)
+        engine.mihomo.downloadAgain()
+        assertThat(subscription(id)).containsEntry("current", null)
+        assertThat(subscription(id)["problem"] as String).contains("「日本 02」不在正在使用的订阅里", "桌面已断网")
+        awaitUntil { runtime(id)["warning"]?.toString().orEmpty().contains("桌面已断网") }
+
+        // 手动更新订阅也一样；节点回来后自动恢复，提醒消失
+        assertThat(dataOf(post("/api/desktop/instances/$id/subscription/refresh").body)).containsEntry("current", null)
+        engine.networkStatus = "204 0.120"
+        engine.mihomo.nodes = mapOf("🇭🇰 香港 01" to 80, "日本 02" to 120)
+        engine.mihomo.downloadAgain()
+        awaitUntil { subscription(id)["current"] == "日本 02" && runtime(id)["warning"] == null }
+    }
+
+    /** 启动时订阅服务器正好坏了：桌面照常打开但不能上网，订阅恢复后用的仍是选定的节点。 */
+    @Test
+    fun chosenNodeTakesEffectOnceTheSubscriptionIsBack() {
+        engine.mihomo.downloadFailure = "503 Service Unavailable"
+        engine.networkStatus = "000 0.000"
+        val chosen = create("name" to "先断网后恢复", "proxyType" to "subscription", "subscriptionUrl" to LINK, "proxyNode" to "日本 02", "start" to true)
+        val auto = create("name" to "先断网后自动", "proxyType" to "subscription", "subscriptionUrl" to LINK, "start" to true)
+        await(chosen, "running")
+        await(auto, "running")
+        assertThat(subscription(chosen)).containsEntry("current", null)
+        assertThat(runtime(chosen)["warning"] as String).contains("还没有读到节点")
+
+        engine.networkStatus = "204 0.120"
+        engine.mihomo.downloadFailure = null
+        engine.mihomo.downloadAgain()
+        awaitUntil { subscription(chosen)["current"] == "日本 02" && runtime(chosen)["warning"] == null }
+        assertThat(subscription(auto)).containsEntry("current", "🇭🇰 香港 01")
+    }
+
+    /** 一台桌面的硬件配置损坏时，其他桌面的节点照样自动恢复。 */
+    @Test
+    fun brokenHardwareDoesNotKeepOthersFromTheirNode() {
+        engine.mihomo.downloadFailure = "503 Service Unavailable"
+        val broken = create("name" to "硬件损坏", "hardwareKey" to "office", "proxyType" to "subscription", "subscriptionUrl" to LINK, "start" to true)
+        val healthy = create("name" to "硬件正常", "proxyType" to "subscription", "subscriptionUrl" to LINK, "proxyNode" to "日本 02", "start" to true)
+        await(broken, "running")
+        await(healthy, "running")
+        jdbcTemplate.update("UPDATE desktop_instance SET hardware_key = 'gone' WHERE id = ?", broken)
+        awaitUntil { runtime(broken)["error"]?.toString().orEmpty().contains("desktop.hardware.gone") }
+        assertThat(subscription(healthy)).containsEntry("current", null)
+
+        engine.mihomo.downloadFailure = null
+        engine.mihomo.downloadAgain()
+        awaitUntil { subscription(healthy)["current"] == "日本 02" }
+    }
+
+    @Test
+    fun missingOrBrokenProxyIsReportedAndCleanedUp() {
+        val id = create("name" to "代理故障", "proxyType" to "subscription", "subscriptionUrl" to LINK, "start" to true)
+        await(id, "running")
+
+        engine.remove(proxyOf(id).id)
+        awaitUntil { statusOf(id) == "error" }
+        assertThat(runtime(id)["step"] as String).contains("订阅代理容器不存在")
+        operate(id, "restart")
+        awaitUntil { statusOf(id) == "running" && roles(id) == setOf("gateway", "desktop", "proxy") }
+
+        // 代理一直没有就绪：启动失败，不留下还在运行的容器
+        operate(id, "stop")
+        await(id, "stopped")
+        engine.healthAfterStart = "starting"
+        operate(id, "start")
+        awaitUntil { runtime(id)["error"]?.toString().orEmpty().contains("订阅代理超过") }
+        assertThat(statusOf(id)).isEqualTo("stopped")
+        assertThat(containersOf(id)).hasSize(3).noneMatch { it.running }
+    }
+
+    @Test
+    fun unfinishedSpeedTestsAreNotPassedOffAsNew() {
+        val id = create("name" to "测速", "proxyType" to "subscription", "subscriptionUrl" to LINK, "start" to true)
+        await(id, "running")
+        assertThat(dataOf(post("/api/desktop/instances/$id/subscription/test").body)).containsEntry("untested", 0)
+
+        engine.mihomo.stuck = setOf("断开")
+        assertThat(dataOf(post("/api/desktop/instances/$id/subscription/test").body)).containsEntry("untested", 1)
+
+        engine.mihomo.stuck = setOf("🇭🇰 香港 01", "日本 02", "断开")
+        val failed = post("/api/desktop/instances/$id/subscription/test")
+        assertThat(failed.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertThat(failed.body!!["message"] as String).contains("测速没有完成")
+    }
+
+    @Test
+    fun nodesAreSwitchedWithoutRestarting() {
+        val id = create("name" to "换节点", "proxyType" to "subscription", "subscriptionUrl" to LINK, "start" to true)
+        await(id, "running")
+        val containers = managed().map { it.id }
+        assertThat(subscription(id)).containsEntry("current", "🇭🇰 香港 01")
+
+        assertThat(update(id, "proxyNode" to "日本 02")).isFalse()
+        assertThat(subscription(id)).containsEntry("current", "日本 02")
+        assertThat(runtime(id)).containsEntry("pendingRestart", false)
+        assertThat(managed().map { it.id }).containsExactlyInAnyOrderElementsOf(containers)
+
+        // 选了连不上的节点时照样切换，但说明问题；改回自动选择也立即生效
+        update(id, "proxyNode" to "断开")
+        assertThat(subscription(id)["problem"] as String).contains("「断开」连不上")
+        update(id, "proxyNode" to "")
+        assertThat(subscription(id)).containsEntry("current", "🇭🇰 香港 01").containsEntry("problem", null)
+
+        val refused = restTemplate.exchangeJson("/api/desktop/instances/$id", HttpMethod.PUT, body("proxyNode" to "没有这个"), admin)
+        assertThat(refused.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertThat(refused.body!!["message"] as String).contains("配置已保存", "「没有这个」不在订阅里")
+
+        // 重新启动后仍是选定的节点
+        update(id, "proxyNode" to "日本 02")
+        operate(id, "restart")
+        awaitUntil { statusOf(id) == "running" && subscription(id)["current"] == "日本 02" }
+    }
+
+    @Test
+    fun changingTheLinkOrTheModeTakesARestart() {
+        val id = create("name" to "换订阅", "proxyType" to "subscription", "subscriptionUrl" to LINK, "proxyNode" to "日本 02", "start" to true)
+        await(id, "running")
+        val first = proxyOf(id).id
+
+        assertThat(update(id, "subscriptionUrl" to "https://new.example.com/x")).isTrue()
+        assertThat(row(id)).containsEntry("subscriptionHost", "new.example.com").containsEntry("proxyNode", null)
+        assertThat(subscription(id)).describedAs("重启前不动正在使用的节点").containsEntry("current", "日本 02")
+        // 新订阅的节点不在正在使用的旧订阅里，重启前保存不应报错
+        engine.mihomo.nodes = mapOf("新节点" to 30)
+        assertThat(update(id, "proxyNode" to "新节点")).isTrue()
+        operate(id, "restart")
+        awaitUntil { statusOf(id) == "running" && proxyOf(id).id != first }
+        assertThat(subscription(id)).containsEntry("current", "新节点")
+
+        // 改成直连后不再需要代理容器；改回订阅时仍记得链接
+        assertThat(update(id, "proxyType" to "direct")).isTrue()
+        operate(id, "restart")
+        awaitUntil { statusOf(id) == "running" && roles(id) == setOf("gateway", "desktop") }
+        assertThat(restTemplate.getJson("/api/desktop/instances/$id/subscription", admin).body!!["data"]).isNull()
+        assertThat(update(id, "proxyType" to "subscription")).isTrue()
+
+        remove(id)
+        awaitGone(id)
+        assertThat(engine.containers).isEmpty()
+        assertThat(engine.networks).isEmpty()
+    }
+
+    @Test
+    fun runningSubscriptionCanBeTestedAndRefreshed() {
+        val id = create("name" to "刷新", "proxyType" to "subscription", "subscriptionUrl" to LINK, "start" to true)
+        await(id, "running")
+
+        engine.mihomo.nodes = mapOf("🇭🇰 香港 01" to null, "日本 02" to 40, "新加坡 03" to 60)
+        assertThat(nodes(dataOf(post("/api/desktop/instances/$id/subscription/test").body))).isEqualTo(mapOf("🇭🇰 香港 01" to null, "日本 02" to 40, "断开" to null))
+        val refreshed = dataOf(post("/api/desktop/instances/$id/subscription/refresh").body)
+        assertThat(nodes(refreshed)).containsEntry("新加坡 03", 60)
+        assertThat(refreshed).containsEntry("current", "日本 02")
+
+        // 更新后顺便重新检测网络；不能上网时直接说明是订阅的哪里有问题，恢复后提醒消失
+        engine.mihomo.nodes = mapOf("🇭🇰 香港 01" to null, "日本 02" to null)
+        engine.networkStatus = "000 0.000"
+        post("/api/desktop/instances/$id/subscription/refresh")
+        awaitUntil { runtime(id)["warning"]?.toString().orEmpty().contains("全部节点都连不上") }
+        engine.mihomo.nodes = mapOf("🇭🇰 香港 01" to 50, "日本 02" to 40)
+        engine.networkStatus = "204 0.120"
+        update(id, "proxyNode" to "日本 02")
+        awaitUntil { runtime(id)["warning"] == null }
+
+        // 下载失败时继续使用原来的节点，原因里不带链接
+        engine.mihomo.downloadFailure = "Get \"$LINK\": context deadline exceeded"
+        val failed = post("/api/desktop/instances/$id/subscription/refresh")
+        assertThat(failed.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertThat(failed.body!!["message"] as String).contains("连不上订阅服务器").doesNotContain("secret")
+        assertThat(nodes(subscription(id))).hasSize(2)
+
+        operate(id, "stop")
+        await(id, "stopped")
+        assertThat(post("/api/desktop/instances/$id/subscription/test").body!!["message"] as String).contains("没有在运行")
+    }
+
+    @Test
+    fun nodesCanBeReadBeforeSaving() {
+        val preview = dataOf(post("/api/desktop/subscription/preview", mapOf("url" to LINK)).body)
+        assertThat(nodes(preview)).isEqualTo(mapOf("🇭🇰 香港 01" to 80, "日本 02" to 120, "断开" to null))
+        assertThat(engine.containers).isEmpty()
+
+        // 编辑时没有填写新链接，用已保存的
+        val id = create("name" to "已保存", "proxyType" to "subscription", "subscriptionUrl" to LINK)
+        assertThat(nodes(dataOf(post("/api/desktop/subscription/preview", mapOf("id" to id)).body))).hasSize(3)
+
+        engine.mihomo.downloadFailure = "403 Forbidden"
+        val failed = post("/api/desktop/subscription/preview", mapOf("url" to LINK, "id" to id))
+        assertThat(failed.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertThat(failed.body!!["message"] as String).contains("返回 403").doesNotContain("secret")
+        assertThat(engine.containers).isEmpty()
+
+        for (url in listOf("", "http://sub.example.com/x", "file:///etc/passwd")) {
+            assertThat(post("/api/desktop/subscription/preview", mapOf("url" to url)).statusCode).describedAs(url).isEqualTo(HttpStatus.BAD_REQUEST)
+        }
+        assertRejected(body("name" to "没有链接", "proxyType" to "subscription"), "请填写订阅链接")
+    }
+
+    /** 读取订阅会启动容器，也能试出已保存的链接有哪些节点，只给能新增或修改桌面的人。 */
+    @Test
+    fun previewFollowsTheAddAndEditPermissions() {
+        val foreign = create("name" to "管理员的", "proxyType" to "subscription", "subscriptionUrl" to LINK)
+        fun preview(headers: HttpHeaders, body: Map<String, Any?>) = restTemplate.exchangeJson("/api/desktop/subscription/preview", HttpMethod.POST, body, headers)
+        val viewer = userWith("desk_view", "ALL", "desktop:instance:list")
+        val creator = userWith("desk_add", "ALL", "desktop:instance:list", "desktop:instance:add")
+        val editor = userWith("desk_edit", "SELF", "desktop:instance:list", "desktop:instance:edit")
+
+        assertThat(preview(viewer, mapOf("url" to LINK)).statusCode).isEqualTo(HttpStatus.FORBIDDEN)
+        assertThat(preview(creator, mapOf("url" to LINK)).statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(preview(creator, mapOf("id" to foreign)).statusCode).isEqualTo(HttpStatus.FORBIDDEN)
+        assertThat(preview(editor, mapOf("url" to LINK)).statusCode).isEqualTo(HttpStatus.FORBIDDEN)
+        assertThat(preview(editor, mapOf("id" to foreign)).body!!["message"]).isEqualTo("桌面不存在或已删除")
+        assertThat(restTemplate.exchangeJson("/api/desktop/instances/$foreign/subscription/test", HttpMethod.POST, emptyMap<String, Any>(), viewer).statusCode)
+            .isEqualTo(HttpStatus.FORBIDDEN)
+    }
+
     // ── 实时推送 ──
 
     @Test
@@ -752,6 +1005,8 @@ class DesktopApiTest {
             HttpMethod.POST to "/instances/$id/stop", HttpMethod.POST to "/instances/$id/restart", HttpMethod.POST to "/instances/$id/connection",
             HttpMethod.POST to "/instances/$id/network-check", HttpMethod.GET to "/instances/$id/logs", HttpMethod.GET to "/instances/$id/screen",
             HttpMethod.GET to "/runtime", HttpMethod.GET to "/runtime/stream", HttpMethod.GET to "/notice", HttpMethod.GET to "/adoption", HttpMethod.POST to "/adoption",
+            HttpMethod.POST to "/subscription/preview", HttpMethod.GET to "/instances/$id/subscription", HttpMethod.POST to "/instances/$id/subscription/test",
+            HttpMethod.POST to "/instances/$id/subscription/refresh",
             HttpMethod.POST to "/instances/$id/backup", HttpMethod.POST to "/instances/$id/restore", HttpMethod.GET to "/backups", HttpMethod.DELETE to "/backups/x",
         )
         for ((method, path) in calls) {
@@ -860,6 +1115,17 @@ class DesktopApiTest {
     private fun aliases(id: Long): List<String> =
         engine.specs.getValue(managed().single { it.name == "goldcage-${row(id)["instanceKey"]}-gateway" }.id).aliases
 
+    private fun containersOf(id: Long): List<ContainerSnapshot> = engine.list(mapOf("goldcage.desktop.key" to row(id)["instanceKey"] as String))
+
+    private fun roles(id: Long): Set<String> = containersOf(id).map { it.labels.getValue("goldcage.desktop.role") }.toSet()
+
+    private fun proxyOf(id: Long): ContainerSnapshot = containersOf(id).single { it.labels["goldcage.desktop.role"] == "proxy" }
+
+    private fun subscription(id: Long): JsonMap = dataOf(restTemplate.getJson("/api/desktop/instances/$id/subscription", admin).body)
+
+    /** 节点名 → 延迟。 */
+    private fun nodes(subscription: JsonMap): Map<String, Any?> = mapList(subscription["nodes"]).associate { it["name"] as String to it["delayMs"] }
+
     private fun count(): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM desktop_instance WHERE deleted = 0", Int::class.java)!!
 
     private fun managed(): List<ContainerSnapshot> = engine.list(mapOf("goldcage.desktop.key" to null))
@@ -947,5 +1213,9 @@ class DesktopApiTest {
             jdbcTemplate.update("INSERT INTO sys_role_menu (role_id, menu_id) SELECT ?, id FROM sys_menu WHERE permission = ?", roleId, permission)
         }
         return bearerHeaders(TestAuthClient.login(restTemplate, name, "admin123"))
+    }
+
+    private companion object {
+        const val LINK = "https://sub.example.com/link?key=secret-link"
     }
 }

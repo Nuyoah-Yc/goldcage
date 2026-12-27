@@ -15,6 +15,8 @@ import com.scaffold.modules.desktop.domain.NetworkCheck
 import com.scaffold.modules.desktop.domain.RemoveScope
 import com.scaffold.modules.desktop.domain.RestoreRequest
 import com.scaffold.modules.desktop.domain.RuntimeSnapshot
+import com.scaffold.modules.desktop.domain.SubscriptionPreviewRequest
+import com.scaffold.modules.desktop.domain.SubscriptionView
 import com.scaffold.modules.desktop.service.DesktopAdoption
 import com.scaffold.modules.desktop.service.DesktopService
 import org.springframework.http.CacheControl
@@ -69,14 +71,14 @@ class DesktopController(private val service: DesktopService, private val adoptio
 
     @PostMapping("/instances")
     @RequiresPermission("desktop:instance:add")
-    @OperLog(module = MODULE, action = "新增")
+    @OperLog(module = MODULE, action = "新增", maskFields = ["subscriptionUrl"])
     @NoRepeatSubmit
     fun create(@RequestBody request: DesktopWriteRequest): R<IdResponse> = R.success(service.create(request))
 
     /** `restartRequired` 说明新配置是否要重启桌面才生效。 */
     @PutMapping("/instances/{id}")
     @RequiresPermission("desktop:instance:edit")
-    @OperLog(module = MODULE, action = "修改")
+    @OperLog(module = MODULE, action = "修改", maskFields = ["subscriptionUrl"])
     fun update(@PathVariable id: Long, @RequestBody request: DesktopWriteRequest): R<Map<String, Boolean>> =
         R.success(mapOf("restartRequired" to service.update(id, request)))
 
@@ -151,6 +153,25 @@ class DesktopController(private val service: DesktopService, private val adoptio
     @PostMapping("/instances/{id}/network-check")
     @RequiresPermission("desktop:instance:operate")
     fun checkNetwork(@PathVariable id: Long): R<NetworkCheck> = R.success(service.checkNetwork(id))
+
+    /** 保存之前读取订阅里的节点并测速，要等十几秒；需要新增或编辑权限，由服务层按有没有 `id` 判断。 */
+    @PostMapping("/subscription/preview")
+    @RequiresPermission("desktop:instance:list")
+    fun previewSubscription(@RequestBody request: SubscriptionPreviewRequest): R<SubscriptionView> = R.success(service.previewSubscription(request))
+
+    /** 正在使用的节点、各节点的延迟和剩余流量；桌面没有在运行，或没有使用订阅时为空。换节点用修改接口的 `proxyNode`。 */
+    @GetMapping("/instances/{id}/subscription")
+    @RequiresPermission("desktop:instance:list")
+    fun subscription(@PathVariable id: Long): R<SubscriptionView?> = R.success(service.subscription(id))
+
+    @PostMapping("/instances/{id}/subscription/test")
+    @RequiresPermission("desktop:instance:operate")
+    fun testNodes(@PathVariable id: Long): R<SubscriptionView> = R.success(service.testNodes(id))
+
+    @PostMapping("/instances/{id}/subscription/refresh")
+    @RequiresPermission("desktop:instance:operate")
+    @OperLog(module = MODULE, action = "更新订阅")
+    fun refreshSubscription(@PathVariable id: Long): R<SubscriptionView> = R.success(service.refreshSubscription(id))
 
     @GetMapping("/instances/{id}/logs")
     @RequiresPermission("desktop:instance:log")

@@ -3,12 +3,13 @@ package com.scaffold.modules.desktop.domain
 import com.scaffold.modules.desktop.engine.isVolumeName
 import java.math.BigDecimal
 
-/** 上游代理类型的取值。 */
+/** 上网方式的取值。 */
 object ProxyType {
     const val SOCKS5 = "socks5"
     const val HTTP = "http"
+    const val SUBSCRIPTION = "subscription"
     const val DIRECT = "direct"
-    val ALL = listOf(SOCKS5, HTTP, DIRECT)
+    val ALL = listOf(SOCKS5, HTTP, SUBSCRIPTION, DIRECT)
 }
 
 /** 桌面内保存文件的目录。数据卷挂在 [HOME]，其余几个由桌面镜像链接到它下面的同名目录，如 /config/workspace/code。 */
@@ -43,6 +44,8 @@ class DesktopInstance {
     var proxyPort: Int? = null
     var proxyUsername: String? = null
     var proxyPassword: String? = null
+    var subscriptionUrl: String? = null
+    var proxyNode: String? = null
     var hostAccess: Boolean = false
     var microphone: Boolean = false
     var webcam: Boolean = false
@@ -60,6 +63,9 @@ class DesktopInstance {
     var networkIp: String? = null
     var networkMember: String? = null
     var networkIdentity: String? = null
+
+    /** 是否通过订阅里的节点上网；这样的桌面多一个代理容器。 */
+    val subscribed: Boolean get() = proxyType == ProxyType.SUBSCRIPTION
 
     /** 等待合并进数据卷的旧目录：桌面内路径 → 原来的数据卷名或宿主机目录。 */
     fun imports(): Map<String, String> = importSources.orEmpty().lines().filter { it.isNotBlank() }

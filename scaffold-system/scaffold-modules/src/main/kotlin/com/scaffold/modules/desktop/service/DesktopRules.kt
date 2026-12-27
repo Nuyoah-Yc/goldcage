@@ -27,6 +27,7 @@ object DesktopRules {
     private val LOGIN_USER = Regex("[A-Za-z0-9._-]{1,32}")
     private val LOGIN_PASSWORD = Regex("[A-Za-z0-9._~-]{16,128}")
     private val PROXY_HOST = Regex("[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+    private val SUBSCRIPTION_URL = Regex("https://[A-Za-z0-9.-]+(:\\d{1,5})?([/?#][^\\s\\p{Cntrl}\\\\]*)?")
     private val ORIGIN = Regex("https?://[A-Za-z0-9.-]+(:\\d{1,5})?")
 
     private const val NAMES = "alex amy andrew anna ben beth brian carlos chris claire daniel david diana emily emma eric ethan grace hannah henry isaac " +
@@ -69,6 +70,12 @@ object DesktopRules {
         request.proxyPort?.let { row.proxyPort = it }
         request.proxyUsername?.let { row.proxyUsername = trimToNull(it) }
         request.proxyPassword?.let { row.proxyPassword = it.takeIf { value -> value.isNotEmpty() } }
+        trimToNull(request.subscriptionUrl)?.let { url ->
+            // 换了订阅，原来的节点多半不存在了
+            if (url != row.subscriptionUrl) row.proxyNode = null
+            row.subscriptionUrl = url
+        }
+        request.proxyNode?.let { row.proxyNode = it.ifEmpty { null } }
         request.hostAccess?.let { row.hostAccess = it }
         request.microphone?.let { row.microphone = it }
         request.webcam?.let { row.webcam = it }
@@ -155,8 +162,22 @@ object DesktopRules {
     private fun validateProxy(row: DesktopInstance) {
         require(row.proxyType in ProxyType.ALL) { "不支持的代理类型：${row.proxyType}" }
         if (row.proxyType == ProxyType.DIRECT) return
+        if (row.subscribed) {
+            requireSubscriptionUrl(row.subscriptionUrl)
+            // 节点名来自订阅，可以含有表情和空格，只排除不可能是名字的内容
+            row.proxyNode?.let { node -> require(node.length <= 255 && node.none { it.isISOControl() }) { "节点名称格式不正确" } }
+            return
+        }
         require(PROXY_HOST.matches(row.proxyHost.orEmpty())) { "代理地址格式不正确" }
         require(row.proxyPort in 1..65_535) { "代理端口要在 1 到 65535 之间" }
+    }
+
+    /** 不在提示里重复链接：它相当于订阅的密码，而提示会写入操作日志。 */
+    fun requireSubscriptionUrl(url: String?): String {
+        require(!url.isNullOrEmpty()) { "请填写订阅链接" }
+        require(url!!.length <= 2048) { "订阅链接不能超过 2048 个字符" }
+        require(SUBSCRIPTION_URL.matches(url)) { "订阅链接要以 https:// 开头，不能包含空格或账号密码" }
+        return url
     }
 
     private inline fun require(condition: Boolean, message: () -> String) {

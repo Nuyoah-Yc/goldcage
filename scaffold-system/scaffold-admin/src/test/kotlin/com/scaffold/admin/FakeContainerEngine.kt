@@ -37,6 +37,9 @@ class FakeContainerEngine : ContainerEngine {
     /** 数据卷内容：卷名 → 文字，备份与恢复测试据此核对。 */
     val volumes = ConcurrentHashMap<String, String>()
     val helpers = ConcurrentHashMap<String, List<MountSpec>>()
+
+    /** 订阅代理容器里运行的程序。 */
+    val mihomo = FakeMihomo()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val sequence = AtomicInteger()
 
@@ -87,6 +90,7 @@ class FakeContainerEngine : ContainerEngine {
         entry = newEntry()
         volumes.clear()
         helpers.clear()
+        mihomo.reset()
         beforeArchive = {}
         beforeInfo = {}
         healthAfterStart = "healthy"
@@ -134,6 +138,7 @@ class FakeContainerEngine : ContainerEngine {
             name == "nginx:latest" -> LocalImage("sha256:other", emptyMap())
             "sing-box" in name -> LocalImage("sha256:gateway", emptyMap())
             "zerotier" in name -> LocalImage("sha256:zerotier", emptyMap())
+            "mihomo" in name -> LocalImage("sha256:proxy", emptyMap())
             else -> null
         }
     }
@@ -162,6 +167,7 @@ class FakeContainerEngine : ContainerEngine {
     override fun start(id: String) {
         containers.computeIfPresent(id) { _, item -> if (item.running) item else item.copy(state = "running", health = healthAfterStart, startedAt = Instant.now()) }
             ?: throw EngineException("启动容器失败：容器不存在")
+        if (isMihomo(id)) mihomo.start(id)
         changed()
     }
 
@@ -208,8 +214,11 @@ class FakeContainerEngine : ContainerEngine {
 
     override fun logs(id: String, tail: Int): String = "2026-12-25T00:00:00.000000000Z [init] 测试日志 ${containers[id]?.name}\n"
 
+    private fun isMihomo(id: String) = "mihomo" in specs[id]?.image.orEmpty()
+
     override fun exec(id: String, command: List<String>, user: String?, timeout: Duration): ExecResult {
         val text = when {
+            isMihomo(id) -> if (containers[id]?.running == true) mihomo.exec(id, command) else throw EngineException("容器没有在运行")
             "http://127.0.0.1:3000/" in command -> loginStatus
             command.last().startsWith("https://") -> networkStatus
             else -> return ExecResult(0, screenshot(), "")

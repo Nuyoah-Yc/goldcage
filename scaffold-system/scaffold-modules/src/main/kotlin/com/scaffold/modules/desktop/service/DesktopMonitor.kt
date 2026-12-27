@@ -43,6 +43,8 @@ const val PARAM_DESKTOP_IMAGE = "desktop.image.default"
 const val DEFAULT_DESKTOP_IMAGE = "goldcage-desktop:3"
 const val PARAM_GATEWAY_IMAGE = "desktop.image.gateway"
 const val DEFAULT_GATEWAY_IMAGE = "ghcr.io/sagernet/sing-box@sha256:bdb4ba8d3e1c1bd045600a68e9c87b2fb1e542b97685f7dfe477dabf3934cd01"
+const val PARAM_PROXY_IMAGE = "desktop.image.proxy"
+const val DEFAULT_PROXY_IMAGE = "metacubex/mihomo@sha256:7f176a7a6d3f7b6a96aef3c3c811962c58e95e2508f30f6d5fc4a1d9f5936c40"
 
 /** 正在执行的操作；步骤文字随执行推进。 */
 class DesktopOperation(val kind: OperationKind) {
@@ -141,10 +143,14 @@ class DesktopMonitor(
     /** [managed] 为本系统给这台桌面创建的容器；没有时，接入的桌面使用原来的 Compose 容器。 */
     private fun containersOf(instance: DesktopInstance, managed: List<ContainerSnapshot>): DesktopContainers {
         if (managed.isNotEmpty()) {
+            val gateway = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_GATEWAY }
+            val proxy = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_PROXY }
             return DesktopContainers(
-                gateway = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_GATEWAY },
+                gateway = gateway,
                 desktop = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_DESKTOP },
                 network = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_NETWORK },
+                proxy = proxy,
+                proxyMissing = proxy == null && gateway?.labels?.containsKey(LABEL_SUBSCRIBED) == true,
             )
         }
         val project = instance.composeProject ?: return DesktopContainers(null, null)
@@ -182,7 +188,17 @@ class DesktopMonitor(
 
     fun gatewayImage(): String = params.text(PARAM_GATEWAY_IMAGE)?.trim() ?: DEFAULT_GATEWAY_IMAGE
 
-    fun fingerprint(instance: DesktopInstance): String = specs.fingerprint(instance, desktopImage(), gatewayImage())
+    /** 通过订阅上网的桌面用它连接节点。 */
+    fun proxyImage(): String = params.text(PARAM_PROXY_IMAGE)?.trim() ?: DEFAULT_PROXY_IMAGE
+
+    fun fingerprint(instance: DesktopInstance): String = specs.fingerprint(instance, desktopImage(), gatewayImage(), proxyImage())
+
+    /** 容器用的就是数据库里的配置，没有等待重启的修改。硬件配置损坏时无从判断，视为不是，不能影响其他桌面。 */
+    fun applied(instance: DesktopInstance): Boolean = try {
+        instance.appliedHash == fingerprint(instance)
+    } catch (_: BusinessException) {
+        false
+    }
 
     private fun refresh() = refreshLock.withLock {
         lock.withLock {
@@ -194,6 +210,7 @@ class DesktopMonitor(
             val info = engine.info()
             val desktopImage = desktopImage()
             val gatewayImage = gatewayImage()
+            val proxyImage = proxyImage()
             val desktopImageId = desktopImageId(desktopImage)
             val reachable = entry.networks()
             val live = HashSet<String>()
@@ -201,9 +218,10 @@ class DesktopMonitor(
             val found = containersOf(instances)
             val views = instances.map { instance ->
                 val containers = found.getValue(instance.id)
-                containers.all.filter { it.running }.mapTo(live) { it.id }
+                // 订阅代理的占用很小，流量也都经过网关，不另外采样
+                listOfNotNull(containers.desktop, containers.gateway).filter { it.running }.mapTo(live) { it.id }
                 try {
-                    viewOf(instance, containers, specs.fingerprint(instance, desktopImage, gatewayImage), desktopImageId, reachable, info.cpus)
+                    viewOf(instance, containers, specs.fingerprint(instance, desktopImage, gatewayImage, proxyImage), desktopImageId, reachable, info.cpus)
                 } catch (ex: BusinessException) {
                     // 一个被删除或损坏的参数不能中断其他桌面的状态推送。
                     viewOf(instance, containers, null, desktopImageId, reachable, info.cpus).copy(error = ex.message)
@@ -254,6 +272,7 @@ class DesktopMonitor(
             network = instance.networkId?.let { DesktopNetworkView(it, instance.networkIp.orEmpty(), DESKTOP_HTTPS, endpoint.path, networkState(containers.network)) },
             gateway = gateway?.let(::containerView),
             desktop = desktop?.let(::containerView),
+            proxy = containers.proxy?.let(::containerView),
             usage = usageOf(instance, containers, cpus),
         )
     }

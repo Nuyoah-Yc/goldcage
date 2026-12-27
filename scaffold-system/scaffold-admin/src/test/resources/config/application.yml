@@ -11,6 +11,9 @@ scaffold:
     poll-interval: 20ms
     recover-delay: 0s
     recover-interval: 200ms
+    gateway-timeout: 3s
+    subscription-timeout: 300ms
+    node-test-timeout: 500ms
     backup-dir: target/test-backups
   alert:
     # 不自动巡检，由测试逐次调用

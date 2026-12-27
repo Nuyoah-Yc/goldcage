@@ -233,6 +233,27 @@ class VirtualNetworkApiTest {
         awaitUntil { !sidecar()!!.running }
     }
 
+    /** 同时使用订阅和虚拟网络：四个容器一起启停，退出虚拟网络不影响正在使用的节点。 */
+    @Test
+    fun subscriptionAndVirtualNetworkWorkTogether() {
+        val network = createNetwork("name" to "加上订阅")
+        val desktop = createDesktop(
+            "name" to "加上订阅", "networkId" to network, "proxyType" to "subscription", "subscriptionUrl" to "https://sub.example.com/a", "proxyNode" to "日本 02", "start" to true,
+        )
+        await(desktop, "running")
+        assertThat(roles()).containsExactlyInAnyOrder("gateway", "desktop", "proxy", "network")
+
+        operate(desktop, "stop")
+        await(desktop, "stopped")
+        assertThat(managed()).hasSize(4).noneMatch { it.running }
+        operate(desktop, "start")
+        await(desktop, "running")
+        assertThat(update(desktop, "networkId" to "")).isFalse()
+        awaitUntil { sidecar() == null }
+        assertThat(roles()).containsExactlyInAnyOrder("gateway", "desktop", "proxy")
+        assertThat(dataOf(ok(HttpMethod.GET, "/api/desktop/instances/$desktop/subscription"))).containsEntry("current", "日本 02")
+    }
+
     /** 虚拟网络服务没有启动时，除了加入和修改网络，桌面的其他功能照常。 */
     @Test
     fun desktopsWorkWithoutTheNetworkService() {
