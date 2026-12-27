@@ -27,6 +27,8 @@ export interface SubscriptionView {
   expiresAt: string | null
   /** 需要处理的问题 */
   problem: string | null
+  /** 重新测速时，到时间还没有新结果的节点数；它们的延迟是上次的 */
+  untested: number
 }
 
 export interface ContainerView {

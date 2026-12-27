@@ -222,10 +222,15 @@ class DesktopService(
     private fun switchNode(row: DesktopInstance, restartRequired: Boolean) {
         val problem = try {
             val proxy = monitor.containersOf(row).proxy?.takeIf { it.running } ?: return
-            if (subscriptions.select(proxy.id, row.proxyNode)) return operator.recheckNetwork(row)
-            // 之前换过订阅但还没有重启时，代理用的仍是原来的订阅，里面没有新节点是正常的
-            if (restartRequired) return
-            "节点「${row.proxyNode}」不在订阅里，请更新订阅后重新选择"
+            if (restartRequired) {
+                // 之前换过订阅但还没有重启时，代理用的仍是原来的订阅，里面没有新节点是正常的，不打断正在使用的节点
+                if (subscriptions.select(proxy.id, row.proxyNode)) operator.recheckNetwork(row)
+                return
+            }
+            val applied = operator.applyNode(row.id, proxy.id)
+            operator.recheckNetwork(row)
+            if (applied) return
+            "节点「${row.proxyNode}」不在订阅里，桌面已断网，请更新订阅后重新选择"
         } catch (ex: EngineException) {
             ex.message
         }
@@ -286,7 +291,10 @@ class DesktopService(
 
     @DataScope
     fun refreshSubscription(id: Long): SubscriptionView = withProxy(id) { proxy, instance ->
-        subscriptions.refresh(proxy, instance.proxyNode).also { operator.recheckNetwork(instance) }
+        subscriptions.refresh(proxy, instance.proxyNode) {
+            // 换过订阅但还没有重启时，不动正在使用的节点
+            if (instance.appliedHash == monitor.fingerprint(instance)) operator.applyNode(id, proxy)
+        }.also { operator.recheckNetwork(instance) }
     }
 
     private fun withProxy(id: Long, action: (String, DesktopInstance) -> SubscriptionView): SubscriptionView {

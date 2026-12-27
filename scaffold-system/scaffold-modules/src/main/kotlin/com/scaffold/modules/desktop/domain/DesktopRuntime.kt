@@ -32,8 +32,13 @@ enum class OperationKind(val status: DesktopStatus, val text: String) {
     RESTORE(DesktopStatus.RESTORING, "恢复"),
 }
 
-/** 一台桌面的容器；尚未创建的为 null。[proxy] 只有通过订阅上网的桌面才有。 */
-data class DesktopContainers(val gateway: ContainerSnapshot?, val desktop: ContainerSnapshot?, val proxy: ContainerSnapshot? = null) {
+/** 一台桌面的容器；尚未创建的为 null。[proxy] 只有通过订阅上网的桌面才有；[proxyMissing] 表示现在的网关要用它，但它被删除了。 */
+data class DesktopContainers(
+    val gateway: ContainerSnapshot?,
+    val desktop: ContainerSnapshot?,
+    val proxy: ContainerSnapshot? = null,
+    val proxyMissing: Boolean = false,
+) {
     /** 按停止和删除的先后排列。 */
     val all: List<ContainerSnapshot> get() = listOfNotNull(desktop, gateway, proxy)
     val complete: Boolean get() = gateway != null && desktop != null
@@ -63,6 +68,7 @@ fun resolveStatus(containers: DesktopContainers): ResolvedStatus {
         !gateway.running -> ResolvedStatus(DesktopStatus.ERROR, "网关已停止，桌面无法联网，请重启桌面")
         !desktop.running -> ResolvedStatus(DesktopStatus.ERROR, desktop.error ?: "桌面容器已退出（退出码 ${desktop.exitCode ?: "未知"}）")
         networkDetached(gateway, desktop) -> ResolvedStatus(DesktopStatus.ERROR, "网关单独重启过，桌面已断网，约一分钟内会自动重启桌面")
+        containers.proxyMissing -> ResolvedStatus(DesktopStatus.ERROR, "订阅代理容器不存在，桌面无法联网，请重启桌面")
         proxy != null && !proxy.running -> ResolvedStatus(DesktopStatus.ERROR, "订阅代理已停止，桌面无法联网，请重启桌面")
         proxy?.health == "unhealthy" -> ResolvedStatus(DesktopStatus.ERROR, "订阅代理没有响应，请重启桌面")
         gateway.health == "unhealthy" -> ResolvedStatus(DesktopStatus.ERROR, "网关未就绪，请检查上游代理配置")

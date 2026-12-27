@@ -141,10 +141,13 @@ class DesktopMonitor(
     /** [managed] 为本系统给这台桌面创建的容器；没有时，接入的桌面使用原来的 Compose 容器。 */
     private fun containersOf(instance: DesktopInstance, managed: List<ContainerSnapshot>): DesktopContainers {
         if (managed.isNotEmpty()) {
+            val gateway = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_GATEWAY }
+            val proxy = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_PROXY }
             return DesktopContainers(
-                gateway = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_GATEWAY },
+                gateway = gateway,
                 desktop = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_DESKTOP },
-                proxy = managed.firstOrNull { it.labels[LABEL_ROLE] == ROLE_PROXY },
+                proxy = proxy,
+                proxyMissing = proxy == null && gateway?.labels?.containsKey(LABEL_SUBSCRIBED) == true,
             )
         }
         val project = instance.composeProject ?: return DesktopContainers(null, null)

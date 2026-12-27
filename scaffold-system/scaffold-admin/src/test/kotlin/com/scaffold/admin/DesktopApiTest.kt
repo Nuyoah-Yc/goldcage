@@ -636,7 +636,86 @@ class DesktopApiTest {
         update(id, "subscriptionUrl" to LINK, "remark" to "没有换订阅")
         assertThat(row(id)).containsEntry("proxyNode", "日本 02")
         val logged = jdbcTemplate.queryForList("SELECT request_params FROM sys_oper_log WHERE module = '远程桌面管理' ORDER BY id DESC LIMIT 5", String::class.java)
-        assertThat("${row(id)} ${runtime(id)} ${subscription(id)} ${options()} $logged").contains("没有换订阅").doesNotContain("secret")
+        val exported = restTemplate.getSheet("/api/desktop/instances/export", admin)
+        assertThat("${row(id)} ${runtime(id)} ${subscription(id)} ${options()} $logged $exported").contains("没有换订阅", "订阅 sub.example.com · 日本 02").doesNotContain("secret")
+    }
+
+    /** 用户选定节点往往是为了固定的出口 IP：节点用不了时宁可断网，也不能悄悄换成别的。 */
+    @Test
+    fun chosenNodeIsNeverReplacedByAnother() {
+        val id = create("name" to "固定节点", "proxyType" to "subscription", "subscriptionUrl" to LINK, "proxyNode" to "日本 02", "start" to true)
+        await(id, "running")
+        assertThat(subscription(id)).containsEntry("current", "日本 02")
+
+        // mihomo 自动更新订阅后节点消失：断网并在卡片上提醒
+        engine.networkStatus = "000 0.000"
+        engine.mihomo.nodes = mapOf("🇭🇰 香港 01" to 80)
+        engine.mihomo.downloadAgain()
+        assertThat(subscription(id)).containsEntry("current", null)
+        assertThat(subscription(id)["problem"] as String).contains("「日本 02」不在正在使用的订阅里", "桌面已断网")
+        awaitUntil { runtime(id)["warning"]?.toString().orEmpty().contains("桌面已断网") }
+
+        // 手动更新订阅也一样；节点回来后自动恢复，提醒消失
+        assertThat(dataOf(post("/api/desktop/instances/$id/subscription/refresh").body)).containsEntry("current", null)
+        engine.networkStatus = "204 0.120"
+        engine.mihomo.nodes = mapOf("🇭🇰 香港 01" to 80, "日本 02" to 120)
+        engine.mihomo.downloadAgain()
+        awaitUntil { subscription(id)["current"] == "日本 02" && runtime(id)["warning"] == null }
+    }
+
+    /** 启动时订阅服务器正好坏了：桌面照常打开但不能上网，订阅恢复后用的仍是选定的节点。 */
+    @Test
+    fun chosenNodeTakesEffectOnceTheSubscriptionIsBack() {
+        engine.mihomo.downloadFailure = "503 Service Unavailable"
+        engine.networkStatus = "000 0.000"
+        val chosen = create("name" to "先断网后恢复", "proxyType" to "subscription", "subscriptionUrl" to LINK, "proxyNode" to "日本 02", "start" to true)
+        val auto = create("name" to "先断网后自动", "proxyType" to "subscription", "subscriptionUrl" to LINK, "start" to true)
+        await(chosen, "running")
+        await(auto, "running")
+        assertThat(subscription(chosen)).containsEntry("current", null)
+        assertThat(runtime(chosen)["warning"] as String).contains("还没有读到节点")
+
+        engine.networkStatus = "204 0.120"
+        engine.mihomo.downloadFailure = null
+        engine.mihomo.downloadAgain()
+        awaitUntil { subscription(chosen)["current"] == "日本 02" && runtime(chosen)["warning"] == null }
+        assertThat(subscription(auto)).containsEntry("current", "🇭🇰 香港 01")
+    }
+
+    @Test
+    fun missingOrBrokenProxyIsReportedAndCleanedUp() {
+        val id = create("name" to "代理故障", "proxyType" to "subscription", "subscriptionUrl" to LINK, "start" to true)
+        await(id, "running")
+
+        engine.remove(proxyOf(id).id)
+        awaitUntil { statusOf(id) == "error" }
+        assertThat(runtime(id)["step"] as String).contains("订阅代理容器不存在")
+        operate(id, "restart")
+        awaitUntil { statusOf(id) == "running" && roles(id) == setOf("gateway", "desktop", "proxy") }
+
+        // 代理一直没有就绪：启动失败，不留下还在运行的容器
+        operate(id, "stop")
+        await(id, "stopped")
+        engine.healthAfterStart = "starting"
+        operate(id, "start")
+        awaitUntil { runtime(id)["error"]?.toString().orEmpty().contains("订阅代理超过") }
+        assertThat(statusOf(id)).isEqualTo("stopped")
+        assertThat(containersOf(id)).hasSize(3).noneMatch { it.running }
+    }
+
+    @Test
+    fun unfinishedSpeedTestsAreNotPassedOffAsNew() {
+        val id = create("name" to "测速", "proxyType" to "subscription", "subscriptionUrl" to LINK, "start" to true)
+        await(id, "running")
+        assertThat(dataOf(post("/api/desktop/instances/$id/subscription/test").body)).containsEntry("untested", 0)
+
+        engine.mihomo.stuck = setOf("断开")
+        assertThat(dataOf(post("/api/desktop/instances/$id/subscription/test").body)).containsEntry("untested", 1)
+
+        engine.mihomo.stuck = setOf("🇭🇰 香港 01", "日本 02", "断开")
+        val failed = post("/api/desktop/instances/$id/subscription/test")
+        assertThat(failed.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertThat(failed.body!!["message"] as String).contains("测速没有完成")
     }
 
     @Test

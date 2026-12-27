@@ -136,6 +136,10 @@ class DesktopSpecsTest {
         assertThat(spec.mounts).isEmpty()
         assertThat(spec.env.toString() + spec.labels).doesNotContain("secret-token")
 
+        // 网关上的标记说明它离不开代理容器；没有使用订阅的网关和升级前相同
+        assertThat(specs.gateway(sampleInstance().apply(subscribed), "gateway:1").labels).containsEntry("goldcage.desktop.subscribed", "true")
+        assertThat(specs.gateway(sampleInstance(), "gateway:1").labels).doesNotContainKey("goldcage.desktop.subscribed")
+
         // 试读用的容器不属于任何桌面，也不提供代理
         val probe = specs.probe("https://sub.example.com/link?token=secret-token", "proxy:1")
         assertThat(probe.labels).containsOnlyKeys("goldcage.subscription.probe")
@@ -151,6 +155,8 @@ class DesktopSpecsTest {
         assertThat(config.at("/proxy-providers/subscription/url").asText()).isEqualTo("https://sub.example.com/link?token=secret-token")
         assertThat(config.at("/proxy-providers/subscription/exclude-type").asText()).startsWith("direct|")
         assertThat(config["proxy-groups"].map { it["empty-fallback"].asText() }).containsExactly("REJECT", "REJECT")
+        // 选定的节点消失后，mihomo 改用组里的第一个
+        assertThat(config.at("/proxy-groups/0/proxies").map { it.asText() }).containsExactly("REJECT", "AUTO")
         assertThat(config["rules"].map { it.asText() }).containsExactly("MATCH,GOLDCAGE")
         assertThat(config["external-controller"].asText()).isEqualTo("127.0.0.1:9090")
         assertThat(config["log-level"].asText()).isEqualTo("silent")

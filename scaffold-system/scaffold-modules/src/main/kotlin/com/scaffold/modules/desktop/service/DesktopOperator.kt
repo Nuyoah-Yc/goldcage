@@ -43,10 +43,16 @@ class DesktopOperator(
     @Value("\${scaffold.desktop.poll-interval:1s}") private val pollInterval: Duration,
     @Value("\${scaffold.desktop.recover-delay:20s}") private val recoverDelay: Duration,
     @Value("\${scaffold.desktop.recover-interval:30s}") private val recoverInterval: Duration,
+    @Value("\${scaffold.desktop.gateway-timeout:1m}") private val gatewayTimeout: Duration,
+    @Value("\${scaffold.desktop.subscription-timeout:20s}") private val subscriptionTimeout: Duration,
 ) : DisposableBean {
 
     private val threads = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("desktop-operator-", 0).factory())
     private val locks = ConcurrentHashMap<Long, ReentrantLock>()
+    private val nodeLocks = ConcurrentHashMap<Long, ReentrantLock>()
+
+    /** 选定的节点用不了而断网的桌面。只在自动恢复的线程里使用。 */
+    private val blocked = HashSet<Long>()
 
     /** 操作被后来的停止或删除打断。 */
     private class CancelledException : RuntimeException()
@@ -81,6 +87,7 @@ class DesktopOperator(
         mapper.softDelete(instance.id, operatorName)
         monitor.warn(instance.id, null)
         locks.remove(instance.id)
+        nodeLocks.remove(instance.id)
     }
 
     /** 备份前先关闭桌面，避免浏览器等程序的数据只写了一半；原来在运行的，备份后恢复运行，备份失败也一样。 */
@@ -218,13 +225,13 @@ class DesktopOperator(
             engine.stop(desktop.id, STOP_TIMEOUT)
         }
         if (restart && gateway.running) engine.stop(gateway.id, STOP_TIMEOUT)
-        containers.proxy?.let { startProxy(operation, instance, it, restart) }
-        progress(operation, "正在启动网关")
         try {
+            containers.proxy?.let { startProxy(operation, instance, it, restart) }
+            progress(operation, "正在启动网关")
             engine.start(gateway.id)
-            await(operation, gateway.id, instance, "网关", GATEWAY_TIMEOUT) { "正在等待网关就绪" }
+            await(operation, gateway.id, instance, "网关", gatewayTimeout) { "正在等待网关就绪" }
         } catch (ex: EngineException) {
-            // 网关没起来时桌面显示为已停止，不能留着代理在后台运行
+            // 代理或网关没起来时桌面显示为已停止，不能留着代理在后台运行
             containers.proxy?.let { runCatching { engine.stop(it.id, STOP_TIMEOUT) } }
             throw ex
         }
@@ -241,14 +248,25 @@ class DesktopOperator(
         if (restart && proxy.running) engine.stop(proxy.id, STOP_TIMEOUT)
         progress(operation, "正在启动订阅代理")
         engine.start(proxy.id)
-        await(operation, proxy.id, instance, "订阅代理", GATEWAY_TIMEOUT) { "正在等待订阅代理就绪" }
+        await(operation, proxy.id, instance, "订阅代理", gatewayTimeout) { "正在等待订阅代理就绪" }
         try {
             // 订阅暂时下载不了也照常启动，桌面里的文件和程序仍然能用；最后的网络检测会说明原因
-            subscriptions.awaitNodes(proxy.id, SUBSCRIPTION_TIMEOUT) { progress(operation, "正在下载订阅") }
-            // 等待期间可能又换过节点
-            subscriptions.select(proxy.id, mapper.selectById(instance.id)?.proxyNode)
+            subscriptions.awaitNodes(proxy.id, subscriptionTimeout) { progress(operation, "正在下载订阅") }
+            // 选不上时先断网，之后由 restoreNodes 重试
+            if (!applyNode(instance.id, proxy.id)) log.info("「{}」选定的节点不在订阅里，恢复之前不能上网", instance.instanceName)
         } catch (ex: EngineException) {
             log.info("「{}」没能选定节点：{}", instance.instanceName, ex.message)
+        }
+    }
+
+    /**
+     * 让运行中的代理 [proxy] 改用数据库里选定的节点；节点不在订阅里时断网并返回 false。
+     * 在锁内读取配置：几处同时切换时，以最后保存的为准。
+     */
+    fun applyNode(id: Long, proxy: String): Boolean {
+        nodeLocks.computeIfAbsent(id) { ReentrantLock() }.withLock {
+            val instance = mapper.selectById(id) ?: return false
+            return subscriptions.use(proxy, instance.proxyNode)
         }
     }
 
@@ -409,6 +427,7 @@ class DesktopOperator(
                     Thread.sleep(recoverInterval)
                     attachEntry()
                     suspects = recoverDetached(suspects)
+                    restoreNodes()
                 }
             } catch (_: InterruptedException) {
                 // 后端正在关闭
@@ -440,6 +459,33 @@ class DesktopOperator(
         return detached
     }
 
+    /**
+     * 选定的节点没有生效时重新选定。代理启动时订阅还没有下载成功的，要等 mihomo 自己重试成功后才选得上，在那之前桌面断网。
+     * 配置还没有重启生效的不处理：代理用的可能仍是原来的订阅。
+     */
+    private fun restoreNodes() {
+        try {
+            val idle = mapper.selectAll().filter { it.subscribed && it.desiredRunning && monitor.operationOf(it.id) == null && it.appliedHash == monitor.fingerprint(it) }
+            val containers = monitor.containersOf(idle)
+            for (instance in idle) {
+                val proxy = containers.getValue(instance.id).proxy?.takeIf { it.healthy } ?: continue
+                try {
+                    val using = subscriptions.uses(proxy.id, instance.proxyNode)
+                    val fine = using || applyNode(instance.id, proxy.id)
+                    // 刚断网或刚恢复时重新检测一次，卡片上的提醒随之更新
+                    val changed = if (fine) blocked.remove(instance.id) || !using else blocked.add(instance.id)
+                    if (!changed) continue
+                    log.info("「{}」{}", instance.instanceName, if (fine) "已恢复使用选定的节点" else "选定的节点不在订阅里，已断网")
+                    recheckNetwork(instance)
+                } catch (ex: EngineException) {
+                    log.debug("没能核对「{}」的节点：{}", instance.instanceName, ex.message)
+                }
+            }
+        } catch (ex: Exception) {
+            log.debug("跳过订阅节点检查：{}", ex.message)
+        }
+    }
+
     private fun recover(reason: String, broken: (Long, DesktopContainers) -> Boolean) {
         try {
             for (instance in mapper.selectAll().filter { it.desiredRunning && monitor.operationOf(it.id) == null }) {
@@ -467,8 +513,6 @@ class DesktopOperator(
         /** 恢复备份不能打断：清空之后停在半路，数据就不完整了。 */
         private val INTERRUPTIBLE = setOf(OperationKind.START, OperationKind.RESTART, OperationKind.BACKUP)
         private val STOP_TIMEOUT: Duration = Duration.ofSeconds(10)
-        private val GATEWAY_TIMEOUT: Duration = Duration.ofMinutes(1)
-        private val SUBSCRIPTION_TIMEOUT: Duration = Duration.ofSeconds(20)
         private val DESKTOP_TIMEOUT: Duration = Duration.ofMinutes(12)
         private val LOGIN_TIMEOUT: Duration = Duration.ofSeconds(45)
         private const val MAX_ERROR = 1000

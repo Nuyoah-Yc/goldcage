@@ -1,6 +1,7 @@
 package com.scaffold.modules.desktop
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.scaffold.modules.desktop.domain.BLOCKED_NODE
 import com.scaffold.modules.desktop.domain.ProxyNode
 import com.scaffold.modules.desktop.domain.SubscriptionView
 import com.scaffold.modules.desktop.domain.subscriptionFailure
@@ -55,9 +56,12 @@ class SubscriptionsTest {
         assertThat(problem(view, "好")).isNull()
         assertThat(problem(view, "新")).isNull()
         assertThat(problem(view, "坏")).contains("「坏」连不上")
-        assertThat(problem(view, "没有", null)).contains("「没有」不在正在使用的订阅里", "改用自动选择")
-        assertThat(problem(view, "没有", "好")).contains("仍在使用「好」")
+        assertThat(problem(view, "没有", BLOCKED_NODE)).contains("「没有」不在正在使用的订阅里", "桌面已断网")
+        assertThat(problem(view, "没有", null)).contains("「没有」不在正在使用的订阅里", "重启桌面前仍为自动选择")
+        assertThat(problem(view, "没有", "好")).contains("重启桌面前仍使用「好」")
         assertThat(problem(view, "好", null)).contains("还没有生效")
+        assertThat(problem(view, "好", BLOCKED_NODE)).contains("还没有生效")
+        assertThat(problem(view, null, BLOCKED_NODE)).contains("自动选择还没有生效")
         assertThat(problem(SubscriptionView(emptyList()))).contains("还没有读到节点")
         assertThat(problem(SubscriptionView(listOf(bad)))).isEqualTo("全部节点都连不上")
         assertThat(problem(view.copy(usedBytes = 10, totalBytes = 10))).contains("流量已用完")

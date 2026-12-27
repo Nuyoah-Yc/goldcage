@@ -65,7 +65,7 @@ test('nodes are listed from fastest to unreachable, automatic first', () => {
 
 test('subscription facts leave out what the provider does not tell', () => {
   const now = Date.parse('2026-12-26T00:00:00Z')
-  const empty = { nodes: [], current: null, updatedAt: null, usedBytes: null, totalBytes: null, expiresAt: null, problem: null }
+  const empty = { nodes: [], current: null, updatedAt: null, usedBytes: null, totalBytes: null, expiresAt: null, problem: null, untested: 0 }
   assert.deepEqual(subscriptionFacts(empty, now), [{ label: '节点', value: '0 个可用 / 共 0 个' }])
 
   const nodes = [{ name: 'a', type: 'Vless', delayMs: 40, tested: true }, { name: 'b', type: 'Vless', delayMs: null, tested: true }]

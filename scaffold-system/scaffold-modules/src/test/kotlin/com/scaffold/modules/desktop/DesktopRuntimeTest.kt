@@ -50,6 +50,8 @@ class DesktopRuntimeTest {
         assertThat(reason(up)).isEqualTo(DesktopStatus.RUNNING to null)
         assertThat(reason(container("exited"))).isEqualTo(DesktopStatus.ERROR to "订阅代理已停止")
         assertThat(reason(container("running", "unhealthy"))).isEqualTo(DesktopStatus.ERROR to "订阅代理没有响应")
+        assertThat(resolveStatus(DesktopContainers(up, up, null, proxyMissing = true)).let { it.status to it.reason?.substringBefore('，') })
+            .isEqualTo(DesktopStatus.ERROR to "订阅代理容器不存在")
         // 先停桌面再停代理，停止过程中不算异常
         assertThat(resolveStatus(DesktopContainers(container("exited"), container("exited"), up)).status).isEqualTo(DesktopStatus.STOPPED)
     }

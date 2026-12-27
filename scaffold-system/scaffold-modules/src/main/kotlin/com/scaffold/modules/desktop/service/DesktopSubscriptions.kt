@@ -3,6 +3,7 @@ package com.scaffold.modules.desktop.service
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.scaffold.common.exception.BusinessException
+import com.scaffold.modules.desktop.domain.BLOCKED_NODE
 import com.scaffold.modules.desktop.domain.SubscriptionView
 import com.scaffold.modules.desktop.domain.subscriptionFailure
 import com.scaffold.modules.desktop.domain.subscriptionOf
@@ -11,6 +12,7 @@ import com.scaffold.modules.desktop.engine.ContainerEngine
 import com.scaffold.modules.desktop.engine.EngineException
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.DisposableBean
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
@@ -33,6 +35,7 @@ class DesktopSubscriptions(
     private val engine: ContainerEngine,
     private val specs: DesktopSpecs,
     private val monitor: DesktopMonitor,
+    @Value("\${scaffold.desktop.node-test-timeout:12s}") private val testTimeout: Duration,
 ) : DisposableBean {
 
     private val json = ObjectMapper()
@@ -45,33 +48,50 @@ class DesktopSubscriptions(
 
     /** [wanted] 为用户选定的节点，为空表示自动选择。 */
     fun read(container: String, wanted: String?): SubscriptionView {
-        val selected = get(container, "/proxies/$NODE_GROUP").path("now").asText()
+        val selected = selected(container)
         val current = if (selected == AUTO_GROUP) get(container, "/proxies/$AUTO_GROUP").path("now").asText() else selected
-        val view = subscriptionOf(provider(container), current.takeUnless { it.isEmpty() || it == "REJECT" })
+        val view = subscriptionOf(provider(container), current.takeUnless { it.isEmpty() || it == BLOCKED_NODE })
         return view.copy(problem = subscriptionProblem(view, wanted, selected.takeUnless { it == AUTO_GROUP }, Instant.now()))
     }
 
-    /** 重新测试全部节点的延迟。 */
+    /** 重新测试全部节点的延迟。一个新结果也没有等到时报错，不把上次的延迟当成这次的。 */
     fun test(container: String, wanted: String?): SubscriptionView {
         val before = testedAt(container)
         // 有连不上的节点时要很久才返回，只管触发，再看哪些节点有了新的结果
         call(container, "GET", "$PROVIDER_PATH/healthcheck", wait = Duration.ofSeconds(1))
-        awaitTests(container, before)
-        return read(container, wanted)
+        val untested = awaitTests(container, before)
+        val view = read(container, wanted)
+        if (untested > 0 && untested >= view.nodes.size) throw EngineException("测速没有完成，请稍后再试")
+        return view.copy(untested = untested)
     }
 
-    /** 重新下载订阅；下载失败时继续使用原来的节点。 */
-    fun refresh(container: String, wanted: String?): SubscriptionView {
+    /** 重新下载订阅；下载失败时继续使用原来的节点。[onDownloaded] 在下载成功后、测速之前执行，用来重新选定节点。 */
+    fun refresh(container: String, wanted: String?, onDownloaded: () -> Unit): SubscriptionView {
         download(container)
-        // 启动时订阅还没有下载成功的话，选定的节点要到现在才选得上
-        select(container, wanted)
+        onDownloaded()
         awaitTests(container, emptyMap())
         return read(container, wanted)
     }
 
-    /** 切换节点，立即生效，[node] 为空表示自动选择；节点不在订阅里时返回 false。 */
-    fun select(container: String, node: String?): Boolean =
-        call(container, "PUT", "/proxies/$NODE_GROUP", json.writeValueAsString(mapOf("name" to (node ?: AUTO_GROUP))))?.status == 204
+    /** 代理现在用的是不是 [node]，为空表示自动选择。 */
+    fun uses(container: String, node: String?): Boolean = selected(container) == (node ?: AUTO_GROUP)
+
+    /** 让代理使用 [node]，为空表示自动选择。节点不在订阅里时断网并返回 false：用户选定了节点，就不能悄悄用别的。 */
+    fun use(container: String, node: String?): Boolean {
+        if (select(container, node)) return true
+        if (selected(container) != BLOCKED_NODE) select(container, BLOCKED_NODE)
+        return false
+    }
+
+    /** 切换节点，立即生效，[node] 为空表示自动选择；节点不在订阅里时返回 false，仍使用原来的节点。 */
+    fun select(container: String, node: String?): Boolean {
+        val reply = call(container, "PUT", "/proxies/$NODE_GROUP", json.writeValueAsString(mapOf("name" to (node ?: AUTO_GROUP))))
+        return when (reply?.status) {
+            204 -> true
+            400 -> false
+            else -> throw EngineException(NO_RESPONSE)
+        }
+    }
 
     /** 代理启动后等待读到节点；下载不了订阅时到时间就返回 false，之后 mihomo 会自己重试。[onWait] 在等待期间反复调用，可以抛出异常中止。 */
     fun awaitNodes(container: String, timeout: Duration, onWait: () -> Unit = {}): Boolean = poll(timeout, onWait) {
@@ -145,6 +165,8 @@ class DesktopSubscriptions(
 
     private class Reply(val status: Int, val body: String)
 
+    private fun selected(container: String): String = get(container, "/proxies/$NODE_GROUP").path("now").asText()
+
     private fun provider(container: String): JsonNode = get(container, PROVIDER_PATH)
 
     private fun download(container: String) {
@@ -158,9 +180,14 @@ class DesktopSubscriptions(
     private fun testedAt(container: String): Map<String, String?> =
         provider(container).path("proxies").associate { node -> node.path("name").asText() to node.path("history").lastOrNull()?.path("time")?.asText() }
 
-    /** 等到每个节点都有比 [before] 更新的结果；节点很多又有不少连不上时，到时间就先返回已经测完的。 */
-    private fun awaitTests(container: String, before: Map<String, String?>) {
-        poll(TEST_TIMEOUT) { testedAt(container).all { (name, time) -> time != null && time != before[name] } }
+    /** 等到每个节点都有比 [before] 更新的结果；节点很多又有不少连不上时，到时间就先返回。返回还没有新结果的节点数。 */
+    private fun awaitTests(container: String, before: Map<String, String?>): Int {
+        var untested = 0
+        poll(testTimeout) {
+            untested = testedAt(container).count { (name, time) -> time == null || time == before[name] }
+            untested == 0
+        }
+        return untested
     }
 
     private fun poll(timeout: Duration, onWait: () -> Unit = {}, done: () -> Boolean): Boolean {
@@ -175,7 +202,7 @@ class DesktopSubscriptions(
 
     private fun get(container: String, path: String): JsonNode {
         val reply = call(container, "GET", path)
-        if (reply?.status != 200) throw EngineException("订阅代理没有响应，请重启桌面")
+        if (reply?.status != 200) throw EngineException(NO_RESPONSE)
         return json.readTree(reply.body)
     }
 
@@ -194,13 +221,13 @@ class DesktopSubscriptions(
     private companion object {
         val log = LoggerFactory.getLogger(DesktopSubscriptions::class.java)
         const val PROVIDER_PATH = "/providers/proxies/$SUBSCRIPTION"
+        const val NO_RESPONSE = "订阅代理没有响应，请重启桌面"
         const val MAX_PREVIEWS = 3
         val POLL_INTERVAL: Duration = Duration.ofMillis(300)
         val PULL_WAIT: Duration = Duration.ofSeconds(15)
         val START_TIMEOUT: Duration = Duration.ofSeconds(8)
         val FIRST_DOWNLOAD: Duration = Duration.ofSeconds(3)
         val DOWNLOAD_TIMEOUT: Duration = Duration.ofSeconds(15)
-        val TEST_TIMEOUT: Duration = Duration.ofSeconds(12)
 
         /** 用 HTTP/1.0，响应结束后对方会断开连接，正文也不分块。nc 自带的 -w 只限制建立连接的时间，所以另用 timeout。 */
         const val REQUEST = "printf '%s %s HTTP/1.0\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: %s\\r\\n\\r\\n%s' " +

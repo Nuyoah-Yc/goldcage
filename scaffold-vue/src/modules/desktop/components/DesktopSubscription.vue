@@ -45,8 +45,11 @@ onBeforeUnmount(() => { closed = true; window.clearTimeout(timer) })
 async function run(kind: 'test' | 'refresh') {
   busy.value = kind
   try {
-    view.value = await (kind === 'test' ? desktopApi.testNodes : desktopApi.refreshSubscription)(props.row.id)
-    pushToast(kind === 'test' ? '测速完成' : '订阅已更新')
+    const data = await (kind === 'test' ? desktopApi.testNodes : desktopApi.refreshSubscription)(props.row.id)
+    view.value = data
+    if (kind === 'refresh') pushToast('订阅已更新')
+    else if (data.untested) pushToast(`还有 ${data.untested} 个节点没测完，显示的是上次的延迟`, 'info')
+    else pushToast('测速完成')
   } catch (error) {
     toastError(error, kind === 'test' ? '测速失败' : '订阅更新失败')
   } finally {

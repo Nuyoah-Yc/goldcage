@@ -1,6 +1,7 @@
 package com.scaffold.modules.desktop.service
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.scaffold.modules.desktop.domain.BLOCKED_NODE
 import com.scaffold.modules.desktop.domain.DesktopInstance
 import com.scaffold.modules.desktop.domain.MountTarget
 import com.scaffold.modules.desktop.domain.ProxyType
@@ -22,6 +23,9 @@ const val ROLE_GATEWAY = "gateway"
 const val ROLE_DESKTOP = "desktop"
 const val ROLE_PROXY = "proxy"
 
+/** 网关的上游是同一网络里的订阅代理。以容器为准，配置改了但还没有重启时，数据库里的上网方式说明不了这一点。 */
+const val LABEL_SUBSCRIBED = "goldcage.desktop.subscribed"
+
 /** 试读订阅的临时容器；后端中途退出时会留下，下次启动按这个标签清理。 */
 const val LABEL_PROBE = "goldcage.subscription.probe"
 const val SCOPE_LAN = "lan"
@@ -37,7 +41,7 @@ private const val MIHOMO_CONFIG_PATH = "/root/.config/mihomo/config.yaml"
 private const val PROXY_PORT = 7890
 const val PROXY_API_PORT = 9090
 
-/** mihomo 配置里的名称：[NODE_GROUP] 为用户选定的节点，默认使用 [AUTO_GROUP]，即延迟最低的。 */
+/** mihomo 配置里的名称：[NODE_GROUP] 为用户选定的节点，可以是 [AUTO_GROUP]，即延迟最低的。 */
 const val SUBSCRIPTION = "subscription"
 const val NODE_GROUP = "GOLDCAGE"
 const val AUTO_GROUP = "AUTO"
@@ -91,7 +95,7 @@ class DesktopSpecs {
             image = gatewayImage,
             hostname = instance.hostname,
             entrypoint = listOf("/bin/sh", "-ec", script),
-            labels = labels(instance, ROLE_GATEWAY) + (LABEL_SCOPE to scope(instance)),
+            labels = labels(instance, ROLE_GATEWAY) + (LABEL_SCOPE to scope(instance)) + if (instance.subscribed) mapOf(LABEL_SUBSCRIBED to "true") else emptyMap(),
             networkMode = networkName(instance),
             // 局域网入口只认这个别名，见 entry/nginx.conf；「仅本机」的桌面没有它，从其他设备就打不开
             aliases = if (instance.lanAccess) listOf("goldcage-${instance.instanceKey}-lan") else emptyList(),
@@ -255,6 +259,7 @@ class DesktopSpecs {
 
     /**
      * mihomo 配置。只采用订阅里的节点，不采用它的规则和端口；没有节点可用时一律拒绝，不会改走直连。
+     * 选定的节点从订阅里消失后，mihomo 改用组里的第一个，所以把 [BLOCKED_NODE] 放在最前：宁可断网，也不悄悄换成别的节点。
      * [port] 为代理端口，为空表示不提供代理。日志关闭：下载失败时它会写出完整的订阅链接。
      */
     fun mihomoConfig(url: String, port: Int?): String {
@@ -280,7 +285,7 @@ class DesktopSpecs {
                     "interval" to Duration.ofHours(12).toSeconds(),
                     "size-limit" to (16 shl 20),
                     "exclude-type" to "direct|compatible|pass|pass-rule|reject|reject-drop|dns|rematch",
-                    "exclude-filter" to "^($NODE_GROUP|$AUTO_GROUP)$",
+                    "exclude-filter" to "^($NODE_GROUP|$AUTO_GROUP|$BLOCKED_NODE)$",
                     "health-check" to linkedMapOf(
                         "enable" to true, "url" to DELAY_URL, "expected-status" to 204, "timeout" to 5000, "interval" to 600, "lazy" to false,
                     ),
@@ -288,11 +293,11 @@ class DesktopSpecs {
             ),
             "proxy-groups" to listOf(
                 linkedMapOf(
-                    "name" to NODE_GROUP, "type" to "select", "proxies" to listOf(AUTO_GROUP), "use" to listOf(SUBSCRIPTION), "empty-fallback" to "REJECT",
+                    "name" to NODE_GROUP, "type" to "select", "proxies" to listOf(BLOCKED_NODE, AUTO_GROUP), "use" to listOf(SUBSCRIPTION), "empty-fallback" to BLOCKED_NODE,
                 ),
                 linkedMapOf(
                     "name" to AUTO_GROUP, "type" to "url-test", "use" to listOf(SUBSCRIPTION), "url" to DELAY_URL, "expected-status" to 204,
-                    "interval" to 600, "tolerance" to 75, "empty-fallback" to "REJECT",
+                    "interval" to 600, "tolerance" to 75, "empty-fallback" to BLOCKED_NODE,
                 ),
             ),
             "rules" to listOf("MATCH,$NODE_GROUP"),
