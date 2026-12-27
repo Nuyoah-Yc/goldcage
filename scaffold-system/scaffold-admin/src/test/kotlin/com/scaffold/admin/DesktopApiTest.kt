@@ -826,6 +826,13 @@ class DesktopApiTest {
         awaitUntil { nodes(subscription(id)) == reachable }
         assertThat(subscription(id)).containsEntry("current", "日本 02")
 
+        // 有等待重启的修改时也要跟着更新，否则重启之前一直上不了网
+        assertThat(update(id, "memoryMb" to 4096)).isTrue()
+        engine.mihomo.hosts = mapOf("node.airport.test" to "third.provider.test")
+        engine.mihomo.downloadAgain()
+        awaitUntil { nodes(subscription(id)) == reachable }
+        assertThat(subscription(id)).containsEntry("current", "日本 02")
+
         // 对照表写错时不采用，代理继续使用原来的配置
         val before = config()
         engine.mihomo.refusesConfig = true

@@ -525,16 +525,20 @@ class DesktopOperator(
     /**
      * 选定的节点没有生效时重新选定。代理启动时订阅还没有下载成功的，要等 mihomo 自己重试成功后才选得上，在那之前桌面断网。
      * 顺便核对节点的地址对照表：mihomo 会自己定时更新订阅，对照表可能跟着变。
-     * 配置还没有重启生效的不处理：代理用的可能仍是原来的订阅。
+     * 配置还没有重启生效的只核对对照表，不选节点：代理用的可能仍是原来的订阅。
      */
     private fun restoreNodes() {
         try {
-            val idle = mapper.selectAll().filter { it.subscribed && it.desiredRunning && monitor.operationOf(it.id) == null && monitor.applied(it) }
+            val idle = mapper.selectAll().filter { it.subscribed && it.desiredRunning && monitor.operationOf(it.id) == null }
             val containers = monitor.containersOf(idle)
             for (instance in idle) {
                 val proxy = containers.getValue(instance.id).proxy?.takeIf { it.healthy } ?: continue
                 try {
                     val remapped = subscriptions.syncHosts(proxy.id)
+                    if (!monitor.applied(instance)) {
+                        if (remapped) recheckNetwork(instance)
+                        continue
+                    }
                     val using = subscriptions.uses(proxy.id, instance.proxyNode)
                     val fine = using || applyNode(instance.id, proxy.id)
                     // 刚断网或刚恢复时重新检测一次，卡片上的提醒随之更新
