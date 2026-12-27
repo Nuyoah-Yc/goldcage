@@ -4,6 +4,7 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.scaffold.modules.desktop.domain.BLOCKED_NODE
 import com.scaffold.modules.desktop.domain.ProxyNode
 import com.scaffold.modules.desktop.domain.SubscriptionView
+import com.scaffold.modules.desktop.domain.nodeHosts
 import com.scaffold.modules.desktop.domain.subscriptionFailure
 import com.scaffold.modules.desktop.domain.subscriptionOf
 import com.scaffold.modules.desktop.domain.subscriptionProblem
@@ -67,6 +68,24 @@ class SubscriptionsTest {
         assertThat(problem(view.copy(usedBytes = 10, totalBytes = 10))).contains("流量已用完")
         assertThat(problem(view.copy(expiresAt = now.minusSeconds(1)), "坏")).isEqualTo("订阅已到期")
         assertThat(problem(view.copy(usedBytes = 9, totalBytes = 10, expiresAt = now.plusSeconds(1)))).isNull()
+    }
+
+    @Test
+    fun onlyTheMappingsThatNodesNeedAreTaken() {
+        val nodes = "proxies:\n  - {name: \"\\U0001F1ED 香港\", server: a.node.test, port: 1}\n  - {name: b, server: B.other.test, port: 2}\n  - {name: c, server: 1.2.3.4, port: 3}\n"
+        fun hosts(vararg lines: String) = nodeHosts(nodes + "hosts:\n" + lines.joinToString("") { "  $it\n" })
+
+        assertThat(hosts("a.node.test: real.test", "www.gstatic.com: 10.0.0.1", "'*.apple.com': x.test")).isEqualTo(mapOf("a.node.test" to "real.test"))
+        // 换算结果可能还要再换一次；大小写不影响
+        assertThat(hosts("a.node.test: next.test", "next.test: 5.6.7.8", "b.OTHER.test: [1.1.1.1, '2001:db8::1']"))
+            .isEqualTo(mapOf("a.node.test" to "next.test", "next.test" to "5.6.7.8", "b.other.test" to listOf("1.1.1.1", "2001:db8::1")))
+        for (pattern in listOf("+.node.test", "*.node.test", ".node.test", "+.a.node.test")) assertThat(hosts("'$pattern': real.test")).describedAs(pattern).containsOnlyKeys(pattern)
+        for (pattern in listOf("+.ode.test", "*.a.node.test", "node.test")) assertThat(hosts("'$pattern': real.test")).describedAs(pattern).isEmpty()
+        // 互相指向时不会一直循环，由 mihomo 判断要不要采用
+        assertThat(hosts("a.node.test: x.test", "x.test: a.node.test")).hasSize(2)
+        // 写错的条目会让 mihomo 拒绝整份配置，所以跳过
+        assertThat(hosts("a.node.test: lan", "b.other.test: [1.1.1.1, bad host]")).isEmpty()
+        for (other in listOf("", nodes, "dm1lc3M6Ly9leGFtcGxl", "<html>", "a: [", "hosts: 1\nproxies: x")) assertThat(nodeHosts(other)).describedAs(other).isEmpty()
     }
 
     /** 左边是 mihomo 的真实报错；里面常带着完整的链接，不能原样显示。 */

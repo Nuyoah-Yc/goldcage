@@ -5,6 +5,8 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.scaffold.modules.desktop.domain.DesktopInstance
 import com.scaffold.modules.desktop.domain.ProxyType
 import com.scaffold.modules.desktop.service.DesktopSpecs
+import com.scaffold.modules.desktop.service.MIHOMO_CONFIG_PATH
+import com.scaffold.modules.desktop.service.SUBSCRIPTION_PATH
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -182,6 +184,23 @@ class DesktopSpecsTest {
         assertThat(config["rules"].map { it.asText() }).containsExactly("MATCH,GOLDCAGE")
         assertThat(config["external-controller"].asText()).isEqualTo("127.0.0.1:9090")
         assertThat(config["log-level"].asText()).isEqualTo("silent")
+    }
+
+    /** mihomo 只有自己的 DNS 会看 hosts，所以有对照表时，节点的域名都要经过它查询。 */
+    @Test
+    fun addressMappingIsAddedToTheExistingConfig() {
+        val original = specs.mihomoConfig("https://sub.example.com/link?token=secret-token", 7890)
+        assertThat(specs.withHosts(original, emptyMap())).isEqualTo(original)
+
+        val mapped = specs.withHosts(original, mapOf("a.node.test" to "real.test", "b.node.test" to listOf("1.1.1.1")))
+        val config = mapper.readTree(mapped)
+        assertThat(config["hosts"].toString()).isEqualTo("""{"a.node.test":"real.test","b.node.test":["1.1.1.1"]}""")
+        assertThat(config.at("/dns/listen").asText()).isEqualTo("127.0.0.1:1053")
+        assertThat(config.at("/dns/proxy-server-nameserver").map { it.asText() }).containsExactly("udp://127.0.0.1:1053")
+        assertThat(config["proxy-providers"]).isEqualTo(mapper.readTree(original)["proxy-providers"])
+        assertThat(SUBSCRIPTION_PATH).isEqualTo(MIHOMO_CONFIG_PATH.substringBeforeLast('/') + config.at("/proxy-providers/subscription/path").asText().drop(1))
+        assertThat(specs.withHosts(mapped, mapOf("a.node.test" to "real.test", "b.node.test" to listOf("1.1.1.1")))).isEqualTo(mapped)
+        assertThat(specs.withHosts(mapped, emptyMap())).isEqualTo(original)
     }
 
     @Test

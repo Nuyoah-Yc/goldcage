@@ -230,8 +230,9 @@ class DesktopOperator(
             engine.stop(desktop.id, STOP_TIMEOUT)
         }
         if (restart && gateway.running) engine.stop(gateway.id, STOP_TIMEOUT)
+        var nodeReady = true
         try {
-            containers.proxy?.let { startProxy(operation, instance, it, restart) }
+            containers.proxy?.let { nodeReady = startProxy(operation, instance, it, restart) }
             progress(operation, "正在启动网关")
             engine.start(gateway.id)
             await(operation, gateway.id, instance, "网关", gatewayTimeout) { "正在等待网关就绪" }
@@ -243,7 +244,15 @@ class DesktopOperator(
 
         progress(operation, "正在启动桌面")
         engine.start(desktop.id)
-        await(operation, desktop.id, instance, "桌面", DESKTOP_TIMEOUT) { "正在等待桌面就绪${initProgress(desktop.id)}" }
+        var nextTry = System.nanoTime()
+        await(operation, desktop.id, instance, "桌面", DESKTOP_TIMEOUT) {
+            // 桌面首次启动要联网安装程序，不能等启动完再选节点；订阅下载得晚时，一有节点就选上
+            if (!nodeReady && System.nanoTime() >= nextTry) {
+                nodeReady = containers.proxy?.let { chooseNode(instance, it.id) } ?: true
+                nextTry = System.nanoTime() + NODE_RETRY.toNanos()
+            }
+            "正在等待桌面就绪${initProgress(desktop.id)}"
+        }
         verifyLogin(operation, desktop.id)
         connectNetwork(operation, instance)
         progress(operation, "正在检测网络")
@@ -274,7 +283,8 @@ class DesktopOperator(
         monitor.touch()
     }
 
-    private fun startProxy(operation: DesktopOperation, instance: DesktopInstance, proxy: ContainerSnapshot, restart: Boolean) {
+    /** 返回选定的节点是否已经可以使用；还不能用时先断网，由调用方继续尝试。 */
+    private fun startProxy(operation: DesktopOperation, instance: DesktopInstance, proxy: ContainerSnapshot, restart: Boolean): Boolean {
         if (restart && proxy.running) engine.stop(proxy.id, STOP_TIMEOUT)
         progress(operation, "正在启动订阅代理")
         engine.start(proxy.id)
@@ -282,19 +292,29 @@ class DesktopOperator(
         try {
             // 订阅暂时下载不了也照常启动，桌面里的文件和程序仍然能用；最后的网络检测会说明原因
             subscriptions.awaitNodes(proxy.id, subscriptionTimeout) { progress(operation, "正在下载订阅") }
-            // 选不上时先断网，之后由 restoreNodes 重试
-            if (!applyNode(instance.id, proxy.id)) log.info("「{}」选定的节点不在订阅里，恢复之前不能上网", instance.instanceName)
         } catch (ex: EngineException) {
-            log.info("「{}」没能选定节点：{}", instance.instanceName, ex.message)
+            log.info("「{}」没能读取订阅：{}", instance.instanceName, ex.message)
         }
+        return chooseNode(instance, proxy.id).also { if (!it) log.info("「{}」选定的节点还不能用，恢复之前不能上网", instance.instanceName) }
+    }
+
+    /** 选定节点；订阅还没有下载成功，或者节点不在订阅里时返回 false。 */
+    private fun chooseNode(instance: DesktopInstance, proxy: String): Boolean = try {
+        // 先看有没有节点再选：选的途中才下载好的，地址对照表还没有核对，下次再选一遍
+        val loaded = subscriptions.hasNodes(proxy)
+        applyNode(instance.id, proxy) && loaded
+    } catch (ex: EngineException) {
+        log.info("「{}」没能选定节点：{}", instance.instanceName, ex.message)
+        false
     }
 
     /**
      * 让运行中的代理 [proxy] 改用数据库里选定的节点；节点不在订阅里时断网并返回 false。
-     * 在锁内读取配置：几处同时切换时，以最后保存的为准。
+     * 在锁内读取配置：几处同时切换时，以最后保存的为准。选之前先核对节点的地址对照表，否则选上了也连不通。
      */
     fun applyNode(id: Long, proxy: String): Boolean {
         nodeLocks.computeIfAbsent(id) { ReentrantLock() }.withLock {
+            subscriptions.syncHosts(proxy)
             val instance = mapper.selectById(id) ?: return false
             return subscriptions.use(proxy, instance.proxyNode)
         }
@@ -319,6 +339,7 @@ class DesktopOperator(
     private fun removeContainers(instance: DesktopInstance, containers: DesktopContainers) {
         containers.desktop?.takeIf { it.running }?.let { engine.stop(it.id, STOP_TIMEOUT) }
         (containers.all + listOfNotNull(containers.network)).forEach { engine.remove(it.id) }
+        containers.proxy?.let { subscriptions.forget(it.id) }
         entry.detach(instance)
         engine.removeNetwork(specs.networkName(instance))
     }
@@ -503,6 +524,7 @@ class DesktopOperator(
 
     /**
      * 选定的节点没有生效时重新选定。代理启动时订阅还没有下载成功的，要等 mihomo 自己重试成功后才选得上，在那之前桌面断网。
+     * 顺便核对节点的地址对照表：mihomo 会自己定时更新订阅，对照表可能跟着变。
      * 配置还没有重启生效的不处理：代理用的可能仍是原来的订阅。
      */
     private fun restoreNodes() {
@@ -512,12 +534,18 @@ class DesktopOperator(
             for (instance in idle) {
                 val proxy = containers.getValue(instance.id).proxy?.takeIf { it.healthy } ?: continue
                 try {
+                    val remapped = subscriptions.syncHosts(proxy.id)
                     val using = subscriptions.uses(proxy.id, instance.proxyNode)
                     val fine = using || applyNode(instance.id, proxy.id)
                     // 刚断网或刚恢复时重新检测一次，卡片上的提醒随之更新
                     val changed = if (fine) blocked.remove(instance.id) || !using else blocked.add(instance.id)
-                    if (!changed) continue
-                    log.info("「{}」{}", instance.instanceName, if (fine) "已恢复使用选定的节点" else "选定的节点不在订阅里，已断网")
+                    if (!changed && !remapped) continue
+                    val event = when {
+                        !fine -> "选定的节点不在订阅里，已断网"
+                        changed -> "已恢复使用选定的节点"
+                        else -> "订阅里节点的地址有变化，已更新"
+                    }
+                    log.info("「{}」{}", instance.instanceName, event)
                     recheckNetwork(instance)
                 } catch (ex: EngineException) {
                     log.debug("没能核对「{}」的节点：{}", instance.instanceName, ex.message)
@@ -555,6 +583,7 @@ class DesktopOperator(
         /** 恢复备份不能打断：清空之后停在半路，数据就不完整了。 */
         private val INTERRUPTIBLE = setOf(OperationKind.START, OperationKind.RESTART, OperationKind.BACKUP)
         private val STOP_TIMEOUT: Duration = Duration.ofSeconds(10)
+        private val NODE_RETRY: Duration = Duration.ofSeconds(3)
         private val NETWORK_STOP_TIMEOUT: Duration = Duration.ofSeconds(3)
         private val DESKTOP_TIMEOUT: Duration = Duration.ofMinutes(12)
         private val LOGIN_TIMEOUT: Duration = Duration.ofSeconds(45)

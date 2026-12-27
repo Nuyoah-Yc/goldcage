@@ -1,6 +1,10 @@
 package com.scaffold.modules.desktop.domain
 
 import com.fasterxml.jackson.databind.JsonNode
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
+import org.yaml.snakeyaml.error.YAMLException
 import java.time.Instant
 import java.time.OffsetDateTime
 
@@ -74,6 +78,52 @@ fun subscriptionProblem(view: SubscriptionView, wanted: String?, selected: Strin
         node.tested && node.delayMs == null -> "正在使用的节点「$wanted」连不上，请换一个"
         else -> null
     }
+}
+
+/** 订阅最大的字节数，与 mihomo 的下载上限相同。 */
+const val MAX_SUBSCRIPTION = 16 shl 20
+
+private val DOMAIN = Regex("[a-z0-9_-]+(\\.[a-z0-9_-]+)+")
+private val ADDRESS = Regex("[0-9.]+|[0-9a-f:.]*:[0-9a-f:.]*")
+
+/**
+ * 订阅原文 [content] 的 hosts 里，节点服务器用得到的条目：域名 → 真正的域名或 IP。
+ * 有些机场的节点地址只是代号，不按它换算就连不上。只取用得到的，不让机场改写其他域名；
+ * 不是 Clash 格式，或者没有对照表时为空。
+ */
+fun nodeHosts(content: String): Map<String, Any> {
+    val options = LoaderOptions().apply { codePointLimit = MAX_SUBSCRIPTION }
+    val root = try {
+        Yaml(SafeConstructor(options)).load<Any?>(content) as? Map<*, *>
+    } catch (_: YAMLException) {
+        null
+    } ?: return emptyMap()
+    val hosts = (root["hosts"] as? Map<*, *>).orEmpty().entries.mapNotNull { (key, value) -> hostTarget(value)?.let { key.toString().lowercase() to it } }
+    val used = sortedMapOf<String, Any>()
+    // 换算出来的域名可能还要再换一次
+    fun follow(domain: String) {
+        for ((pattern, target) in hosts) {
+            if (pattern in used || !covers(pattern, domain)) continue
+            used[pattern] = target
+            if (target is String) follow(target)
+        }
+    }
+    (root["proxies"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get("server")?.toString()?.lowercase() }.distinct().forEach(::follow)
+    return used
+}
+
+/** mihomo 接受一个域名，或者一个到多个 IP；其他内容会让整份配置失效，所以不采用。 */
+private fun hostTarget(value: Any?): Any? = when (value) {
+    is List<*> -> value.map { it.toString().lowercase() }.takeIf { list -> list.isNotEmpty() && list.all(ADDRESS::matches) }
+    else -> value?.toString()?.lowercase()?.takeIf { DOMAIN.matches(it) || ADDRESS.matches(it) }
+}
+
+/** [pattern] 可以用 `*.`、`+.` 或 `.` 开头匹配子域名，写法与 mihomo 相同。 */
+private fun covers(pattern: String, domain: String): Boolean = when {
+    pattern.startsWith("+.") -> domain == pattern.drop(2) || domain.endsWith(pattern.drop(1))
+    pattern.startsWith("*.") -> domain.endsWith(pattern.drop(1))
+    pattern.startsWith(".") -> domain.endsWith(pattern)
+    else -> domain == pattern
 }
 
 private val HTTP_STATUS = Regex("^(\\d{3})\\b")

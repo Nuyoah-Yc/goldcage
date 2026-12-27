@@ -786,6 +786,55 @@ class DesktopApiTest {
         assertThat(subscription(auto)).containsEntry("current", "🇭🇰 香港 01")
     }
 
+    /** 首次启动要联网安装程序：订阅下载得晚时，一有节点就选上，不等启动完。 */
+    @Test
+    fun nodeIsChosenWhileTheDesktopIsStillStarting() {
+        engine.mihomo.downloadFailure = "503 Service Unavailable"
+        engine.startingRoles = setOf("desktop")
+        val id = create("name" to "还在启动", "proxyType" to "subscription", "subscriptionUrl" to LINK, "proxyNode" to "日本 02", "start" to true)
+        awaitUntil { runtime(id)["step"]?.toString().orEmpty().startsWith("正在等待桌面就绪") }
+        assertThat(subscription(id)).containsEntry("current", null)
+
+        engine.mihomo.hosts = mapOf("node.airport.test" to "real.airport.test")
+        engine.mihomo.downloadFailure = null
+        engine.mihomo.downloadAgain()
+        awaitUntil { subscription(id)["current"] == "日本 02" && nodes(subscription(id))["日本 02"] == 120 }
+        assertThat(statusOf(id)).isEqualTo("starting")
+        engine.finishStarting()
+        await(id, "running")
+    }
+
+    /** 有些机场的节点地址只是代号，要按订阅自带的对照表换算。 */
+    @Test
+    fun nodesBehindAnAddressMappingAreReachable() {
+        engine.mihomo.hosts = mapOf("+.airport.test" to "real.provider.test")
+        val reachable = mapOf("🇭🇰 香港 01" to 80, "日本 02" to 120, "断开" to null)
+        assertThat(nodes(dataOf(post("/api/desktop/subscription/preview", mapOf("url" to LINK)).body))).isEqualTo(reachable)
+
+        val id = create("name" to "对照表", "proxyType" to "subscription", "subscriptionUrl" to LINK, "proxyNode" to "日本 02", "start" to true)
+        await(id, "running")
+        assertThat(nodes(subscription(id))).isEqualTo(reachable)
+        fun config() = engine.files.getValue("${proxyOf(id).id}:/root/.config/mihomo/config.yaml")
+        // 只写入节点用得到的，机场不能借此改写其他域名；重启和升级都不受影响
+        assertThat(objectMapper.readTree(config())["hosts"].properties().map { it.key }).containsExactly("+.airport.test")
+        assertThat(engine.files.keys).noneMatch { it.endsWith(".next") }
+        assertThat(runtime(id)).containsEntry("pendingRestart", false)
+
+        // mihomo 自动更新订阅后对照表变了，后端跟着更新，选定的节点不变
+        engine.mihomo.hosts = mapOf("node.airport.test" to "moved.provider.test")
+        engine.mihomo.downloadAgain()
+        awaitUntil { nodes(subscription(id)) == reachable }
+        assertThat(subscription(id)).containsEntry("current", "日本 02")
+
+        // 对照表写错时不采用，代理继续使用原来的配置
+        val before = config()
+        engine.mihomo.refusesConfig = true
+        engine.mihomo.hosts = mapOf("node.airport.test" to "broken.provider.test")
+        assertThat(post("/api/desktop/instances/$id/subscription/refresh").statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(config()).isEqualTo(before)
+        assertThat(engine.files.keys).noneMatch { it.endsWith(".next") }
+    }
+
     /** 一台桌面的硬件配置损坏时，其他桌面的节点照样自动恢复。 */
     @Test
     fun brokenHardwareDoesNotKeepOthersFromTheirNode() {

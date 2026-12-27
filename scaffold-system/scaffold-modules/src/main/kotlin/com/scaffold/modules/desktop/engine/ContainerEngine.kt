@@ -157,6 +157,9 @@ interface ContainerEngine {
     /** 读取容器内的文件；文件不存在时为 null。 */
     fun readFile(id: String, path: String): ByteArray?
 
+    /** 写入容器内的文件，已有的会被覆盖。 */
+    fun writeFiles(id: String, files: List<ContainerFile>)
+
     fun logs(id: String, tail: Int): String
 
     fun exec(id: String, command: List<String>, user: String? = null, timeout: Duration = Duration.ofSeconds(15)): ExecResult

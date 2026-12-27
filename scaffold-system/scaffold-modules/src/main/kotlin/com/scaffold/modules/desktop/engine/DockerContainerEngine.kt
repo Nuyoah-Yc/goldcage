@@ -364,6 +364,10 @@ class DockerContainerEngine(
         }
     }
 
+    override fun writeFiles(id: String, files: List<ContainerFile>): Unit = call("写入容器文件") {
+        client.copyArchiveToContainerCmd(id).withRemotePath("/").withTarInputStream(ByteArrayInputStream(tarOf(files))).exec()
+    }
+
     override fun logs(id: String, tail: Int): String = call("读取日志") {
         val buffer = ByteArrayOutputStream()
         val callback = collector { buffer.write(it.payload) }

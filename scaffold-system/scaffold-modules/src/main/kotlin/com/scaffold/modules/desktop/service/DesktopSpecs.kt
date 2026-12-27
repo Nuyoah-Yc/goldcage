@@ -1,7 +1,9 @@
 package com.scaffold.modules.desktop.service
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ObjectNode
 import com.scaffold.modules.desktop.domain.BLOCKED_NODE
+import com.scaffold.modules.desktop.domain.MAX_SUBSCRIPTION
 import com.scaffold.modules.desktop.domain.DesktopInstance
 import com.scaffold.modules.desktop.domain.MountTarget
 import com.scaffold.modules.desktop.domain.ProxyType
@@ -40,11 +42,20 @@ private const val GUARD_PATH = "/etc/sing-box/guard.nft"
 private const val KEYRING_PATH = "/run/secrets/desktop_keyring"
 private const val HARDWARE_PATH = "/etc/goldcage/hardware.json"
 private const val ZEROTIER_HOME = "/var/lib/zerotier-one"
-private const val MIHOMO_CONFIG_PATH = "/root/.config/mihomo/config.yaml"
+const val MIHOMO_CONFIG_PATH = "/root/.config/mihomo/config.yaml"
+
+/** mihomo 把下载到的订阅原样存在这里。 */
+const val SUBSCRIPTION_PATH = "/root/.config/mihomo/subscription.yaml"
 
 /** 订阅代理监听的端口。mihomo 的接口只监听容器自己的 127.0.0.1，见 [DesktopSubscriptions]。 */
 private const val PROXY_PORT = 7890
 const val PROXY_API_PORT = 9090
+
+/** 直接用 IP 访问的加密 DNS，避开宿主机代理软件的虚拟地址（fake-ip）；同时查询，取最先返回的结果。 */
+private val NODE_DNS = listOf("https://223.5.5.5/dns-query", "https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query")
+
+/** mihomo 自己的 DNS，只监听容器自己的 127.0.0.1。 */
+private const val LOCAL_DNS = "127.0.0.1:1053"
 
 /** mihomo 配置里的名称：[NODE_GROUP] 为用户选定的节点，可以是 [AUTO_GROUP]，即延迟最低的。 */
 const val SUBSCRIPTION = "subscription"
@@ -309,8 +320,6 @@ class DesktopSpecs {
      * [port] 为代理端口，为空表示不提供代理。日志关闭：下载失败时它会写出完整的订阅链接。
      */
     fun mihomoConfig(url: String, port: Int?): String {
-        // 直接用 IP 访问的加密 DNS，避开宿主机代理软件的虚拟地址（fake-ip）；同时查询，取最先返回的结果
-        val dns = listOf("https://223.5.5.5/dns-query", "https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query")
         val config = linkedMapOf(
             "mode" to "rule",
             "log-level" to "silent",
@@ -320,16 +329,17 @@ class DesktopSpecs {
             "external-controller" to "127.0.0.1:$PROXY_API_PORT",
             "profile" to mapOf("store-selected" to true),
             "dns" to linkedMapOf(
-                "enable" to true, "ipv6" to false, "enhanced-mode" to "redir-host", "nameserver" to dns, "proxy-server-nameserver" to dns,
+                "enable" to true, "ipv6" to false, "enhanced-mode" to "redir-host", "nameserver" to NODE_DNS, "proxy-server-nameserver" to NODE_DNS,
             ),
             "proxy-providers" to mapOf(
                 SUBSCRIPTION to linkedMapOf(
                     "type" to "http",
                     "url" to url,
+                    // 就是 [SUBSCRIPTION_PATH]；写法不能改，否则升级后使用订阅的桌面都会提示需要重启
                     "path" to "./subscription.yaml",
                     "proxy" to "DIRECT",
                     "interval" to Duration.ofHours(12).toSeconds(),
-                    "size-limit" to (16 shl 20),
+                    "size-limit" to MAX_SUBSCRIPTION,
                     "exclude-type" to "direct|compatible|pass|pass-rule|reject|reject-drop|dns|rematch",
                     "exclude-filter" to "^($NODE_GROUP|$AUTO_GROUP|$BLOCKED_NODE)$",
                     "health-check" to linkedMapOf(
@@ -349,6 +359,23 @@ class DesktopSpecs {
             "rules" to listOf("MATCH,$NODE_GROUP"),
         )
         return objectMapper.writeValueAsString(config)
+    }
+
+    /**
+     * 把 [mihomoConfig] 生成的配置里的地址对照表换成 [hosts]，为空时去掉。
+     * mihomo 查询节点的域名时不看 hosts，只有它自己的 DNS 才看，所以有对照表时让节点的域名都经过它自己查询。
+     */
+    fun withHosts(config: String, hosts: Map<String, Any>): String {
+        val root = objectMapper.readTree(config) as ObjectNode
+        val dns = root["dns"] as ObjectNode
+        root.remove("hosts")
+        dns.remove("listen")
+        dns.set<ObjectNode>("proxy-server-nameserver", objectMapper.valueToTree(if (hosts.isEmpty()) NODE_DNS else listOf("udp://$LOCAL_DNS")))
+        if (hosts.isNotEmpty()) {
+            dns.put("listen", LOCAL_DNS)
+            root.set<ObjectNode>("hosts", objectMapper.valueToTree(hosts))
+        }
+        return objectMapper.writeValueAsString(root)
     }
 
     /** 影响容器的全部配置的摘要：与容器创建时记录的不同，说明需要重建容器才能生效。 */

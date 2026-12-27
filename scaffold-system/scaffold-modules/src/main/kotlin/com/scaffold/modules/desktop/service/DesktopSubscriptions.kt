@@ -5,10 +5,12 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.scaffold.common.exception.BusinessException
 import com.scaffold.modules.desktop.domain.BLOCKED_NODE
 import com.scaffold.modules.desktop.domain.SubscriptionView
+import com.scaffold.modules.desktop.domain.nodeHosts
 import com.scaffold.modules.desktop.domain.subscriptionFailure
 import com.scaffold.modules.desktop.domain.subscriptionOf
 import com.scaffold.modules.desktop.domain.subscriptionProblem
 import com.scaffold.modules.desktop.engine.ContainerEngine
+import com.scaffold.modules.desktop.engine.ContainerFile
 import com.scaffold.modules.desktop.engine.EngineException
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.DisposableBean
@@ -19,12 +21,15 @@ import org.springframework.stereotype.Component
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * 桌面的订阅：下载、解析、测速和连接节点都由代理容器里的 mihomo 完成，这里只负责查看状态和下达操作。
@@ -43,6 +48,14 @@ class DesktopSubscriptions(
 
     /** 每次试读都要启动一个容器，限制同时进行的数量。 */
     private val previews = Semaphore(MAX_PREVIEWS)
+
+    /** 一个代理容器最近核对过的订阅内容，没有变化时不必重新解析。 */
+    private class HostCheck {
+        val lock = ReentrantLock()
+        var digest: Int? = null
+    }
+
+    private val hostChecks = ConcurrentHashMap<String, HostCheck>()
 
     // ── 正在运行的桌面 ──
 
@@ -68,9 +81,44 @@ class DesktopSubscriptions(
     /** 重新下载订阅；下载失败时继续使用原来的节点。[onDownloaded] 在下载成功后、测速之前执行，用来重新选定节点。 */
     fun refresh(container: String, wanted: String?, onDownloaded: () -> Unit): SubscriptionView {
         download(container)
+        syncHosts(container)
         onDownloaded()
         awaitTests(container, emptyMap())
         return read(container, wanted)
+    }
+
+    /**
+     * 有些机场的节点地址只是代号，要按订阅自带的 hosts 换成真正的服务器，而 mihomo 读取订阅时只取节点。
+     * 把节点用得到的几条写进代理的配置并重新加载，选定的节点不变；返回是否有改动。
+     * 订阅会自动更新，所以除了下载之后，定期检查时也要核对。
+     */
+    fun syncHosts(container: String): Boolean {
+        val check = hostChecks.computeIfAbsent(container) { HostCheck() }
+        check.lock.withLock {
+            val subscription = engine.readFile(container, SUBSCRIPTION_PATH) ?: return false
+            val digest = subscription.contentHashCode()
+            if (check.digest == digest) return false
+            val config = engine.readFile(container, MIHOMO_CONFIG_PATH)?.toString(Charsets.UTF_8) ?: return false
+            val next = specs.withHosts(config, nodeHosts(subscription.toString(Charsets.UTF_8)))
+            val changed = next != config && reload(container, next)
+            check.digest = digest
+            return changed
+        }
+    }
+
+    /** 代理容器删除后不再需要的记录。 */
+    fun forget(container: String) {
+        hostChecks.remove(container)
+    }
+
+    /** 配置里有订阅链接，所以写成文件，不放在命令的参数里。mihomo 接受之后才替换原来的配置，写坏了也不影响它下次启动。 */
+    private fun reload(container: String, config: String): Boolean {
+        engine.writeFiles(container, listOf(ContainerFile(NEXT_CONFIG_PATH, config, 0b110_000_000)))
+        val reply = call(container, "PUT", "/configs", json.writeValueAsString(mapOf("path" to NEXT_CONFIG_PATH)), wait = RELOAD_TIMEOUT) ?: throw EngineException(NO_RESPONSE)
+        val accepted = reply.status == 204
+        engine.exec(container, if (accepted) listOf("mv", "-f", NEXT_CONFIG_PATH, MIHOMO_CONFIG_PATH) else listOf("rm", "-f", NEXT_CONFIG_PATH))
+        if (!accepted) log.warn("mihomo 没有接受订阅自带的地址对照表，继续使用原来的配置")
+        return accepted
     }
 
     /** 代理现在用的是不是 [node]，为空表示自动选择。 */
@@ -94,9 +142,9 @@ class DesktopSubscriptions(
     }
 
     /** 代理启动后等待读到节点；下载不了订阅时到时间就返回 false，之后 mihomo 会自己重试。[onWait] 在等待期间反复调用，可以抛出异常中止。 */
-    fun awaitNodes(container: String, timeout: Duration, onWait: () -> Unit = {}): Boolean = poll(timeout, onWait) {
-        !provider(container).path("proxies").isEmpty
-    }
+    fun awaitNodes(container: String, timeout: Duration, onWait: () -> Unit = {}): Boolean = poll(timeout, onWait) { hasNodes(container) }
+
+    fun hasNodes(container: String): Boolean = !provider(container).path("proxies").isEmpty
 
     // ── 保存之前 ──
 
@@ -110,10 +158,12 @@ class DesktopSubscriptions(
                 if (!poll(START_TIMEOUT) { call(id, "GET", "/version")?.status == 200 }) throw EngineException("订阅代理没有响应，请稍后再试")
                 // mihomo 启动时会自己下载一次，但失败时不说明原因，只能再主动下载一次
                 if (!awaitNodes(id, FIRST_DOWNLOAD)) download(id)
+                syncHosts(id)
                 awaitTests(id, emptyMap())
                 val view = subscriptionOf(provider(id))
                 return view.copy(problem = subscriptionProblem(view, null, null, Instant.now()))
             } finally {
+                forget(id)
                 engine.remove(id)
             }
         } finally {
@@ -222,12 +272,16 @@ class DesktopSubscriptions(
         val log = LoggerFactory.getLogger(DesktopSubscriptions::class.java)
         const val PROVIDER_PATH = "/providers/proxies/$SUBSCRIPTION"
         const val NO_RESPONSE = "订阅代理没有响应，请重启桌面"
+
+        /** 等待 mihomo 接受的新配置；要和正式的配置在同一个目录，mihomo 不读取别处的文件。 */
+        const val NEXT_CONFIG_PATH = "$MIHOMO_CONFIG_PATH.next"
         const val MAX_PREVIEWS = 3
         val POLL_INTERVAL: Duration = Duration.ofMillis(300)
         val PULL_WAIT: Duration = Duration.ofSeconds(15)
         val START_TIMEOUT: Duration = Duration.ofSeconds(8)
         val FIRST_DOWNLOAD: Duration = Duration.ofSeconds(3)
         val DOWNLOAD_TIMEOUT: Duration = Duration.ofSeconds(15)
+        val RELOAD_TIMEOUT: Duration = Duration.ofSeconds(10)
 
         /** 用 HTTP/1.0，响应结束后对方会断开连接，正文也不分块。nc 自带的 -w 只限制建立连接的时间，所以另用 timeout。 */
         const val REQUEST = "printf '%s %s HTTP/1.0\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: %s\\r\\n\\r\\n%s' " +

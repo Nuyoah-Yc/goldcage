@@ -1,6 +1,7 @@
 package com.scaffold.admin
 
 import com.scaffold.modules.desktop.engine.ContainerEngine
+import com.scaffold.modules.desktop.engine.ContainerFile
 import com.scaffold.modules.desktop.engine.ContainerSnapshot
 import com.scaffold.modules.desktop.engine.ContainerSpec
 import com.scaffold.modules.desktop.engine.EngineException
@@ -39,7 +40,11 @@ class FakeContainerEngine : ContainerEngine {
     val helpers = ConcurrentHashMap<String, List<MountSpec>>()
 
     /** 订阅代理容器里运行的程序。 */
-    val mihomo = FakeMihomo()
+    val mihomo = FakeMihomo { id, path -> files["$id:$path"] }
+
+    /** 启动后一直没有就绪的容器，按角色指定。 */
+    @Volatile
+    var startingRoles: Set<String> = emptySet()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val sequence = AtomicInteger()
 
@@ -94,6 +99,7 @@ class FakeContainerEngine : ContainerEngine {
         beforeArchive = {}
         beforeInfo = {}
         healthAfterStart = "healthy"
+        startingRoles = emptySet()
         createFailure = null
         unstoppable = null
         available = true
@@ -154,6 +160,7 @@ class FakeContainerEngine : ContainerEngine {
         createFailure?.let { throw EngineException(it) }
         val id = "fake-${sequence.incrementAndGet()}"
         specs[id] = spec
+        spec.files.forEach { files["$id:${it.path}"] = it.content }
         spec.mounts.filter { it.volume }.forEach { volumes.putIfAbsent(it.source, "") }
         containers[id] = ContainerSnapshot(
             id = id, name = spec.name, image = spec.image, imageId = imageId(spec.image).orEmpty(), state = "created",
@@ -165,7 +172,7 @@ class FakeContainerEngine : ContainerEngine {
     }
 
     override fun start(id: String) {
-        containers.computeIfPresent(id) { _, item -> if (item.running) item else item.copy(state = "running", health = healthAfterStart, startedAt = Instant.now()) }
+        containers.computeIfPresent(id) { _, item -> if (item.running) item else item.copy(state = "running", health = if (item.labels["goldcage.desktop.role"] in startingRoles) "starting" else healthAfterStart, startedAt = Instant.now()) }
             ?: throw EngineException("启动容器失败：容器不存在")
         if (isMihomo(id)) mihomo.start(id)
         changed()
@@ -210,7 +217,17 @@ class FakeContainerEngine : ContainerEngine {
         volumes.remove(name)
     }
 
-    override fun readFile(id: String, path: String): ByteArray? = files["$id:$path"]?.toByteArray()
+    override fun readFile(id: String, path: String): ByteArray? =
+        (if (isMihomo(id) && path.endsWith("/subscription.yaml")) mihomo.subscription(id) else files["$id:$path"])?.toByteArray()
+
+    override fun writeFiles(id: String, files: List<ContainerFile>) = files.forEach { this.files["$id:${it.path}"] = it.content }
+
+    /** 已经在运行的容器变为就绪。 */
+    fun finishStarting() {
+        startingRoles = emptySet()
+        containers.replaceAll { _, item -> if (item.running && item.health == "starting") item.copy(health = "healthy") else item }
+        changed()
+    }
 
     override fun logs(id: String, tail: Int): String = "2026-12-25T00:00:00.000000000Z [init] 测试日志 ${containers[id]?.name}\n"
 
@@ -218,7 +235,10 @@ class FakeContainerEngine : ContainerEngine {
 
     override fun exec(id: String, command: List<String>, user: String?, timeout: Duration): ExecResult {
         val text = when {
-            isMihomo(id) -> if (containers[id]?.running == true) mihomo.exec(id, command) else throw EngineException("容器没有在运行")
+            isMihomo(id) && containers[id]?.running != true -> throw EngineException("容器没有在运行")
+            isMihomo(id) && command.first() == "mv" -> "".also { files["$id:${command[3]}"] = files.remove("$id:${command[2]}")!! }
+            isMihomo(id) && command.first() == "rm" -> "".also { files.remove("$id:${command[2]}") }
+            isMihomo(id) -> mihomo.exec(id, command)
             "http://127.0.0.1:3000/" in command -> loginStatus
             command.last().startsWith("https://") -> networkStatus
             else -> return ExecResult(0, screenshot(), "")
