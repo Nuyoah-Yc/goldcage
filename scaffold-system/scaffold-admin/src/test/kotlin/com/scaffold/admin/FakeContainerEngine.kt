@@ -52,6 +52,10 @@ class FakeContainerEngine : ContainerEngine {
     @Volatile
     var createFailure: String? = null
 
+    /** 不为空时，名字以它结尾的容器停不下来。 */
+    @Volatile
+    var unstoppable: String? = null
+
     /** 读取数据卷前执行，可以抛出异常或等待，用来模拟备份失败和耗时较长的备份。 */
     @Volatile
     var beforeArchive: () -> Unit = {}
@@ -87,6 +91,7 @@ class FakeContainerEngine : ContainerEngine {
         beforeInfo = {}
         healthAfterStart = "healthy"
         createFailure = null
+        unstoppable = null
         available = true
         loginStatus = "401"
         networkStatus = "204 0.120"
@@ -128,6 +133,7 @@ class FakeContainerEngine : ContainerEngine {
             name == "goldcage-desktop:2" -> LocalImage("sha256:desktop2", desktop)
             name == "nginx:latest" -> LocalImage("sha256:other", emptyMap())
             "sing-box" in name -> LocalImage("sha256:gateway", emptyMap())
+            "zerotier" in name -> LocalImage("sha256:zerotier", emptyMap())
             else -> null
         }
     }
@@ -160,6 +166,7 @@ class FakeContainerEngine : ContainerEngine {
     }
 
     override fun stop(id: String, timeout: Duration) {
+        unstoppable?.let { if (containers[id]?.name?.endsWith(it) == true) throw EngineException("停止容器失败：没有响应") }
         containers.computeIfPresent(id) { _, item -> if (item.running) item.copy(state = "exited", health = null, exitCode = 0) else item }
         changed()
     }
@@ -221,9 +228,18 @@ class FakeContainerEngine : ContainerEngine {
     override fun directoryExists(image: String, path: String): Boolean = false
 
     override fun createHelper(image: String, command: List<String>, mounts: List<MountSpec>, labels: Map<String, String>): String =
-        "helper-${sequence.incrementAndGet()}".also { helpers[it] = mounts }
+        "helper-${sequence.incrementAndGet()}".also {
+            helpers[it] = mounts
+            if ("zerotier-idtool" in command) files["$it:${command.last()}"] = newIdentity()
+        }
 
-    /** 临时容器只有两种用途：清空挂在 /config 的数据卷，或把 /import 下的旧目录合并进 /data。 */
+    /** 格式与 zerotier-idtool generate 的结果一致：设备 ID、类型、公钥、私钥。 */
+    private fun newIdentity(): String {
+        fun hex(length: Int) = String(CharArray(length) { "0123456789abcdef".random() })
+        return "a${hex(9)}:0:${hex(128)}:${hex(128)}\n"
+    }
+
+    /** 操作数据卷的临时容器只有两种用途：清空挂在 /config 的数据卷，或把 /import 下的旧目录合并进 /data。 */
     override fun runHelper(id: String, timeout: Duration): Int {
         val mounts = helpers.getValue(id)
         mounts.singleOrNull { it.target == "/config" }?.let { volumes[it.source] = "" }

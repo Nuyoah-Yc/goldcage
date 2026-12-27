@@ -18,8 +18,10 @@ import java.util.HexFormat
 const val LABEL_KEY = "goldcage.desktop.key"
 const val LABEL_ROLE = "goldcage.desktop.role"
 const val LABEL_SCOPE = "goldcage.desktop.scope"
+const val LABEL_HASH = "goldcage.desktop.hash"
 const val ROLE_GATEWAY = "gateway"
 const val ROLE_DESKTOP = "desktop"
+const val ROLE_NETWORK = "network"
 const val SCOPE_LAN = "lan"
 const val SCOPE_LOCAL = "local"
 const val DMI_DIRECTORY = "/sys/devices/virtual/dmi/id"
@@ -29,13 +31,15 @@ private const val CONFIG_PATH = "/etc/sing-box/config.json"
 private const val GUARD_PATH = "/etc/sing-box/guard.nft"
 private const val KEYRING_PATH = "/run/secrets/desktop_keyring"
 private const val HARDWARE_PATH = "/etc/goldcage/hardware.json"
+private const val ZEROTIER_HOME = "/var/lib/zerotier-one"
 
 /** 网关自身出站连接的标记。桌面容器没有 NET_ADMIN 能力，无法伪造。 */
 private const val GATEWAY_MARK = 8228
 
 /**
- * 把数据库中的桌面配置换算成两个容器的创建参数：
+ * 把数据库中的桌面配置换算成容器的创建参数：
  * 网关容器用 sing-box 的 TUN 接管全部流量并转发到上游代理；桌面容器共用网关的网络，自身没有任何额外能力。
+ * 加入了虚拟网络的桌面另有一个容器负责连接，见 [network]。
  * 与根目录 `compose.yaml` 的做法一致，区别是配置来自数据库，且不挂载宿主机上的配置文件。
  */
 @Component
@@ -111,6 +115,38 @@ class DesktopSpecs {
             DesktopRules.hardwareConfig(instance)?.let { add(ContainerFile(HARDWARE_PATH, it, 0b100_100_100)) }
         },
     )
+
+    /**
+     * 连接虚拟网络的容器，只在桌面加入了网络时创建。它在桌面自己的 Docker 网络里，但不共用网关的网络：
+     * 隔离规则和代理设置都不用为它放宽，桌面里的程序也接触不到它的密钥。
+     */
+    fun network(instance: DesktopInstance, image: String): ContainerSpec {
+        val identity = instance.networkIdentity.orEmpty()
+        val spec = ContainerSpec(
+            name = "goldcage-${instance.instanceKey}-network",
+            image = image,
+            entrypoint = listOf("/bin/sh", "-ec", NETWORK_SCRIPT, "sh", "goldcage-${instance.instanceKey}-gateway"),
+            labels = labels(instance, ROLE_NETWORK),
+            networkMode = networkName(instance),
+            capAdd = listOf("NET_ADMIN"),
+            devices = listOf("/dev/net/tun"),
+            // 已经加入网络，并且找到了要转发到的桌面
+            health = HealthSpec(
+                listOf("CMD-SHELL", "test -s $FORWARD_FILE && zerotier-cli listnetworks | grep -q ' OK '"),
+                Duration.ofSeconds(5), Duration.ofSeconds(3), 6, Duration.ofSeconds(60),
+            ),
+            files = listOf(
+                ContainerFile("$ZEROTIER_HOME/identity.secret", identity, 0b110_000_000),
+                ContainerFile("$ZEROTIER_HOME/identity.public", identity.substringBeforeLast(':')),
+                // 有这个文件就会自动加入；只接受分配的地址，不让网络改动路由和 DNS
+                ContainerFile("$ZEROTIER_HOME/networks.d/${instance.networkId}.conf", ""),
+                ContainerFile("$ZEROTIER_HOME/networks.d/${instance.networkId}.local.conf", "allowManaged=1\nallowGlobal=0\nallowDefault=0\nallowDNS=0\n"),
+                ContainerFile("$ZEROTIER_HOME/devicemap", "${instance.networkId}=zt0\n"),
+                ContainerFile("$ZEROTIER_HOME/local.conf", """{"settings":{"portMappingEnabled":false,"softwareUpdate":"disable"}}"""),
+            ),
+        )
+        return spec.copy(labels = spec.labels + (LABEL_HASH to digest(spec.toString())))
+    }
 
     private fun desktopEnv(instance: DesktopInstance): Map<String, String> = linkedMapOf(
         "CUSTOM_USER" to instance.loginUser,
@@ -211,11 +247,50 @@ class DesktopSpecs {
     /** 影响容器的全部配置的摘要：与容器创建时记录的不同，说明需要重建容器才能生效。 */
     fun fingerprint(instance: DesktopInstance, desktopImage: String, gatewayImage: String): String {
         val specs = listOf(gateway(instance, gatewayImage), desktop(instance, desktopImage, "gateway", maskDmi = false))
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(specs.toString().toByteArray()))
+        return digest(specs.toString())
     }
+
+    private fun digest(text: String): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
 
     companion object {
         private const val UPSTREAM = "upstream-proxy"
+
+        /** 当前转发到的桌面地址，健康检查据此判断。 */
+        private const val FORWARD_FILE = "/run/desktop-ip"
+
+        /**
+         * 把虚拟网络（zt0）收到的连接转给桌面，参数是网关容器的名字。只转发这一个方向和它的回包：
+         * 桌面不能借它主动连接虚拟网络里的设备，设备也不能借它访问桌面以外的地方。
+         * 网关重启后地址可能会变，所以每隔几秒核对一次。
+         */
+        private val NETWORK_SCRIPT = """
+            target=${'$'}1
+            rm -f $FORWARD_FILE
+            fw=iptables
+            ${'$'}fw -w -t nat -S >/dev/null 2>&1 || fw=iptables-legacy
+            [ "${'$'}(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] || { echo "Docker 没有为容器开启 IP 转发" >&2; exit 1; }
+            ${'$'}fw -w -P FORWARD DROP
+            ${'$'}fw -w -A FORWARD -m conntrack --ctstate DNAT -j ACCEPT
+            ${'$'}fw -w -A INPUT -i zt0 -j DROP
+            ${'$'}fw -w -t nat -N DESKTOP
+            ${'$'}fw -w -t nat -A PREROUTING -i zt0 -j DESKTOP
+            ${'$'}fw -w -t nat -A POSTROUTING -o eth0 -m conntrack --ctstate DNAT -j MASQUERADE
+            follow() {
+              current=
+              while :; do
+                ip=${'$'}(getent ahostsv4 "${'$'}target" | awk 'NR == 1 { print ${'$'}1 }')
+                if [ -n "${'$'}ip" ] && [ "${'$'}ip" != "${'$'}current" ]; then
+                  if ${'$'}fw -w -t nat -F DESKTOP && ${'$'}fw -w -t nat -A DESKTOP -j DNAT --to-destination "${'$'}ip"; then
+                    current=${'$'}ip
+                    echo "${'$'}ip" > $FORWARD_FILE
+                  fi
+                fi
+                sleep 3
+              done
+            }
+            follow &
+            exec zerotier-one -U
+        """.trimIndent()
 
         /** 除 sing-box 自己（带标记）和网页访问的回包外，桌面不能绕过 TUN 直接访问宿主机或相邻网络。 */
         private val GUARD_RULES = """

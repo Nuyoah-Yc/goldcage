@@ -30,6 +30,7 @@ import com.scaffold.modules.desktop.engine.isVolumeName
 import com.scaffold.modules.desktop.engine.thumbnail
 import com.scaffold.modules.desktop.mapper.DesktopMapper
 import com.scaffold.modules.desktop.mapper.HARDWARE_PREFIX
+import com.scaffold.modules.network.service.VirtualNetworkService
 import org.slf4j.LoggerFactory
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
@@ -55,6 +56,8 @@ class DesktopService(
     private val monitor: DesktopMonitor,
     private val entry: DesktopEntry,
     private val operator: DesktopOperator,
+    private val network: DesktopNetwork,
+    private val networks: VirtualNetworkService,
     private val backups: DesktopBackups,
     private val params: ParamReader,
     private val passwordEncoder: PasswordEncoder,
@@ -122,12 +125,16 @@ class DesktopService(
         val visible = mapper.selectVisibleIds(DataScopeContext.current()).toSet()
         val latest = mapper.selectAll().lastOrNull { it.id in visible }
         val image = monitor.desktopImage()
+        // 知道网络 ID 就能申请加入，所以只告诉能新增或编辑桌面的人
+        val choices = if (mayConfigure()) networks.choices() else null
         return mapOf(
             "image" to mapOf("name" to image, "available" to engineCall { monitor.isDesktopImage(engine.image(image)) }),
             // 没有分配权限时不下发账号名单
             "users" to if (mayAssign()) mapper.selectAssignable(DataScopeContext.current()) else null,
             "hardware" to mapper.selectHardware(),
             "retained" to retained().map { mapOf("id" to it.id, "name" to it.instanceName, "volume" to it.dataVolume) },
+            // 为空表示虚拟网络服务不可用，或者没有权限选择
+            "networks" to choices,
             "defaults" to mapOf(
                 "hostname" to DesktopRules.randomHostname(),
                 "timezone" to (latest?.timezone ?: "America/Los_Angeles"),
@@ -136,6 +143,8 @@ class DesktopService(
                 "proxyType" to (latest?.proxyType ?: ProxyType.SOCKS5),
                 "proxyHost" to (latest?.proxyHost ?: params.text("desktop.proxy.host") ?: "host.docker.internal"),
                 "proxyPort" to (latest?.proxyPort ?: params.int("desktop.proxy.port", 7890)),
+                // 有网络就默认加入：沿用最近一台桌面的，没有时用第一个
+                "networkId" to (choices?.firstOrNull { it.id == latest?.networkId } ?: choices?.firstOrNull())?.id,
             ),
         )
     }
@@ -192,7 +201,13 @@ class DesktopService(
         requireUnique(row)
         val users = request.userIds.orEmpty().toSet()
         requireAssignable(emptySet(), users)
-        mapper.insert(row, currentUsername())
+        trimToNull(request.networkId)?.let { id -> engineCall { network.join(row, id) } }
+        try {
+            mapper.insert(row, currentUsername())
+        } catch (ex: RuntimeException) {
+            network.leave(row.networkId, row.networkMember)
+            throw ex
+        }
         users.forEach { mapper.insertUser(row.id, it, currentUsername()) }
         monitor.touch()
         if (request.start == true) operator.start(row)
@@ -210,14 +225,31 @@ class DesktopService(
         if ((before - users).isNotEmpty()) row.loginPassword = DesktopRules.randomPassword()
         applyConfig(row, request)
         requireUnique(row)
+        val networkBefore = row.networkId
+        switchNetwork(row, request.networkId)
         mapper.updateConfig(row, currentUsername())
+        if (row.networkId != networkBefore) {
+            network.leave(networkBefore, row.networkMember)
+            operator.refreshVirtualNetwork(id)
+        }
         (before - users).forEach { mapper.deleteUser(id, it) }
         (users - before).forEach { mapper.insertUser(id, it, currentUsername()) }
         monitor.touch()
         return row.appliedHash != monitor.fingerprint(row)
     }
 
+    private fun switchNetwork(row: DesktopInstance, networkId: String?) {
+        if (networkId == null) return
+        val wanted = trimToNull(networkId)
+        if (wanted == row.networkId) return
+        if (wanted != null) return engineCall { network.join(row, wanted) }
+        row.networkId = null
+        row.networkIp = null
+    }
+
     private fun mayAssign(): Boolean = permissions.hasPermission(currentUsername(), PERMISSION_ASSIGN)
+
+    private fun mayConfigure(): Boolean = currentUsername().let { permissions.hasPermission(it, PERMISSION_ADD) || permissions.hasPermission(it, PERMISSION_EDIT) }
 
     /** 使用人有变化时才校验：只改其他配置不需要分配权限；原有的使用人不在自己的管理范围内也可以保留。 */
     private fun requireAssignable(before: Set<Long>, after: Set<Long>) {
@@ -318,6 +350,7 @@ class DesktopService(
         val container = when (target) {
             ROLE_DESKTOP -> containers.desktop
             ROLE_GATEWAY -> containers.gateway
+            ROLE_NETWORK -> containers.network
             else -> throw BusinessException("不支持的日志来源：$target")
         } ?: return ""
         return engineCall { engine.logs(container.id, tail.coerceIn(1, 2000)) }
@@ -382,6 +415,8 @@ class DesktopService(
 
     companion object {
         private val log = LoggerFactory.getLogger(DesktopService::class.java)
+        private const val PERMISSION_ADD = "desktop:instance:add"
+        private const val PERMISSION_EDIT = "desktop:instance:edit"
         private const val PERMISSION_ASSIGN = "desktop:instance:assign"
         private const val SCREEN_WIDTH = 720
         private val SCREEN_TTL: Duration = Duration.ofSeconds(3)

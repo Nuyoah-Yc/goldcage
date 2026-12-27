@@ -2,6 +2,8 @@ package com.scaffold.modules.desktop
 
 import com.scaffold.modules.desktop.domain.DesktopContainers
 import com.scaffold.modules.desktop.domain.DesktopStatus
+import com.scaffold.modules.desktop.domain.NetworkState
+import com.scaffold.modules.desktop.domain.networkState
 import com.scaffold.modules.desktop.domain.resolveStatus
 import com.scaffold.modules.desktop.engine.ContainerSnapshot
 import com.scaffold.modules.desktop.engine.DockerContainerEngine
@@ -40,6 +42,16 @@ class DesktopRuntimeTest {
         assertThat(status(container("exited"), up)).isEqualTo(DesktopStatus.ERROR)
         assertThat(status(up, container("running", "unhealthy"))).isEqualTo(DesktopStatus.ERROR)
         assertThat(status(container("exited"), container("created", error = "端口已被占用"))).isEqualTo(DesktopStatus.ERROR)
+    }
+
+    /** 虚拟网络的容器出问题不影响桌面的状态。 */
+    @Test
+    fun virtualNetworkHasItsOwnState() {
+        val up = container("running", "healthy")
+        assertThat(resolveStatus(DesktopContainers(up, up, container("exited"))).status).isEqualTo(DesktopStatus.RUNNING)
+        assertThat(DesktopContainers(null, null, up).complete).isFalse()
+        assertThat(listOf(null, container("exited"), container("running", "starting"), up, container("running", "unhealthy"), container("restarting")).map(::networkState))
+            .containsExactly(NetworkState.OFF, NetworkState.OFF, NetworkState.CONNECTING, NetworkState.CONNECTED, NetworkState.FAILED, NetworkState.FAILED)
     }
 
     @Test

@@ -38,6 +38,7 @@ class DesktopOperator(
     private val specs: DesktopSpecs,
     private val monitor: DesktopMonitor,
     private val entry: DesktopEntry,
+    private val network: DesktopNetwork,
     private val backups: DesktopBackups,
     @Value("\${scaffold.desktop.poll-interval:1s}") private val pollInterval: Duration,
     @Value("\${scaffold.desktop.recover-delay:20s}") private val recoverDelay: Duration,
@@ -61,6 +62,8 @@ class DesktopOperator(
         containers.desktop?.let { engine.stop(it.id, STOP_TIMEOUT) }
         monitor.step(operation, "正在停止网关")
         containers.gateway?.let { engine.stop(it.id, STOP_TIMEOUT) }
+        // 放在最后：它停不下来时照样报错，但桌面已经停好了
+        containers.network?.let { engine.stop(it.id, NETWORK_STOP_TIMEOUT) }
     }
 
     fun remove(instance: DesktopInstance, scope: RemoveScope, operatorName: String) = submit(instance, OperationKind.REMOVE) { operation ->
@@ -76,6 +79,7 @@ class DesktopOperator(
                 engine.removeVolume(volume)
             }
         }
+        network.leave(instance.networkId, instance.networkMember)
         mapper.softDelete(instance.id, operatorName)
         monitor.warn(instance.id, null)
         locks.remove(instance.id)
@@ -220,8 +224,33 @@ class DesktopOperator(
         engine.start(desktop.id)
         await(operation, desktop.id, instance, "桌面", DESKTOP_TIMEOUT) { "正在等待桌面就绪${initProgress(desktop.id)}" }
         verifyLogin(operation, desktop.id)
+        connectNetwork(operation, instance)
         progress(operation, "正在检测网络")
         monitor.warn(id, proxyWarning(instance, monitor.containersOf(instance)))
+    }
+
+    /** 确认桌面要求登录之后才接入虚拟网络。没有它桌面也能用，所以失败只记录日志，之后由定期检查重试。 */
+    private fun connectNetwork(operation: DesktopOperation, instance: DesktopInstance) {
+        if (instance.networkId != null) progress(operation, "正在加入虚拟网络")
+        try {
+            network.sync(instance, monitor.containersOf(instance))
+        } catch (ex: EngineException) {
+            log.warn("「{}」没有加入虚拟网络：{}", instance.instanceName, ex.message)
+        }
+    }
+
+    /** 加入、退出或更换虚拟网络后，让正在运行的桌面马上生效，不用重启；正在执行其他操作时排在它后面。 */
+    fun refreshVirtualNetwork(id: Long) = threads.execute {
+        locks.computeIfAbsent(id) { ReentrantLock() }.withLock {
+            try {
+                val instance = mapper.selectById(id) ?: return@withLock
+                val containers = monitor.containersOf(instance)
+                if (network.outdated(instance, containers)) network.sync(instance, containers)
+            } catch (ex: Exception) {
+                log.warn("桌面 {} 的虚拟网络没有更新，稍后自动重试：{}", id, ex.message)
+            }
+        }
+        monitor.touch()
     }
 
     private fun create(operation: DesktopOperation, instance: DesktopInstance, desktopImage: String, gatewayImage: String) {
@@ -240,7 +269,7 @@ class DesktopOperator(
 
     private fun removeContainers(instance: DesktopInstance, containers: DesktopContainers) {
         containers.desktop?.takeIf { it.running }?.let { engine.stop(it.id, STOP_TIMEOUT) }
-        containers.all.forEach { engine.remove(it.id) }
+        (containers.all + listOfNotNull(containers.network)).forEach { engine.remove(it.id) }
         entry.detach(instance)
         engine.removeNetwork(specs.networkName(instance))
     }
@@ -339,7 +368,8 @@ class DesktopOperator(
     // ── 自动恢复 ──
 
     /**
-     * 后端启动后先做一次开机恢复，之后定期检查断网的桌面。每次都顺便核对统一入口：入口重建后不再连着各台桌面的网络，要重新接入。
+     * 后端启动后先做一次开机恢复，之后定期检查断网的桌面。每次都顺便核对统一入口：入口重建后不再连着各台桌面的网络，要重新接入；
+     * 也核对虚拟网络，补上之前没有成功的加入和退出。
      *
      * 开机恢复：Docker 重启后会先后拉起各个容器，但桌面依赖网关的网络，先于网关启动时会失败且不再重试。
      * 网关在运行、桌面没起来或断网，而且用户没有要求停止的，自动重启。
@@ -355,6 +385,7 @@ class DesktopOperator(
                 while (true) {
                     Thread.sleep(recoverInterval)
                     attachEntry()
+                    refreshVirtualNetworks()
                     suspects = recoverDetached(suspects)
                 }
             } catch (_: InterruptedException) {
@@ -370,6 +401,16 @@ class DesktopOperator(
             entry.attach(idle.filter { containers.getValue(it.id).gateway?.let(DesktopEntry::serves) == true })
         } catch (ex: Exception) {
             log.debug("跳过桌面入口检查：{}", ex.message)
+        }
+    }
+
+    private fun refreshVirtualNetworks() {
+        try {
+            val idle = mapper.selectAll().filter { monitor.operationOf(it.id) == null }
+            val containers = monitor.containersOf(idle)
+            idle.filter { network.outdated(it, containers.getValue(it.id)) }.forEach { refreshVirtualNetwork(it.id) }
+        } catch (ex: Exception) {
+            log.debug("跳过虚拟网络检查：{}", ex.message)
         }
     }
 
@@ -414,6 +455,7 @@ class DesktopOperator(
         /** 恢复备份不能打断：清空之后停在半路，数据就不完整了。 */
         private val INTERRUPTIBLE = setOf(OperationKind.START, OperationKind.RESTART, OperationKind.BACKUP)
         private val STOP_TIMEOUT: Duration = Duration.ofSeconds(10)
+        private val NETWORK_STOP_TIMEOUT: Duration = Duration.ofSeconds(3)
         private val GATEWAY_TIMEOUT: Duration = Duration.ofMinutes(1)
         private val DESKTOP_TIMEOUT: Duration = Duration.ofMinutes(12)
         private val LOGIN_TIMEOUT: Duration = Duration.ofSeconds(45)

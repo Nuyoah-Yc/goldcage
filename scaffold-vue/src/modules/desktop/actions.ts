@@ -1,8 +1,8 @@
 import { reactive } from 'vue'
 import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
-import { desktopApi, myDesktopApi, type DesktopAction, type DesktopConnection, type DesktopRow, type MyDesktop, type RuntimeView } from './api'
-import { desktopAddress, withLogin, type DesktopEndpoint } from './utils/address'
+import { desktopApi, myDesktopApi, type DesktopAction, type DesktopConnection, type DesktopNetwork, type DesktopRow, type MyDesktop, type RuntimeView } from './api'
+import { desktopAddress, networkAddress, withLogin, type DesktopAddress } from './utils/address'
 
 const ACTION_TEXT: Record<DesktopAction, string> = { start: '启动', stop: '停止', restart: '重启' }
 
@@ -54,14 +54,22 @@ const LOCAL_ONLY = '这台桌面目前只能在它所在的电脑上打开。请
 export const MY_LOCAL_ONLY = '这台桌面目前只能在它所在的电脑上打开，请联系管理员开放局域网访问'
 
 export const openDesktop = (row: DesktopRow, runtime: RuntimeView | null) =>
-  launch(runtime?.endpoint ?? null, () => desktopApi.connection(row.id), LOCAL_ONLY)
+  launch(runtime?.endpoint ? here(runtime.endpoint) : null, () => desktopApi.connection(row.id), LOCAL_ONLY)
 
 export const openMyDesktop = (desktop: MyDesktop) =>
-  launch(desktop.endpoint, () => myDesktopApi.connection(desktop.id), MY_LOCAL_ONLY)
+  launch(desktop.endpoint ? here(desktop.endpoint) : null, () => myDesktopApi.connection(desktop.id), MY_LOCAL_ONLY)
 
-/** 在新标签页打开桌面并自动登录；localOnly 是当前设备打不开时的说明 */
-async function launch(endpoint: DesktopEndpoint | null, connect: () => Promise<DesktopConnection>, localOnly: string) {
-  if (endpoint && !desktopAddress(endpoint, window.location.hostname).reachable) return pushToast(localOnly, 'info')
+/** 从虚拟网络打开；这台设备有没有加入，网页无法判断，由使用的人确认 */
+export const openOverNetwork = (id: number, network: DesktopNetwork, connect: (id: number) => Promise<DesktopConnection>) => {
+  const address = { url: networkAddress(network), reachable: true }
+  return launch(address, () => connect(id), '', () => address)
+}
+
+const here = (endpoint: DesktopConnection['endpoint']) => desktopAddress(endpoint, window.location.hostname)
+
+/** 在新标签页打开桌面并自动登录；known 是已知的地址，localOnly 是当前设备打不开时的说明 */
+async function launch(known: DesktopAddress | null, connect: () => Promise<DesktopConnection>, localOnly: string, resolve = (connection: DesktopConnection) => here(connection.endpoint)) {
+  if (known && !known.reachable) return pushToast(localOnly, 'info')
   // 先同步打开空白页，等接口返回后再打开会被浏览器当成弹窗拦截
   const tab = window.open('about:blank', '_blank')
   if (!tab) return pushToast('浏览器拦截了新标签页，请允许本站弹出窗口', 'danger')
@@ -69,7 +77,7 @@ async function launch(endpoint: DesktopEndpoint | null, connect: () => Promise<D
   tab.opener = null
   try {
     const connection = await connect()
-    const address = desktopAddress(connection.endpoint, window.location.hostname)
+    const address = resolve(connection)
     if (!address.reachable) {
       tab.close()
       return pushToast(localOnly, 'info')
