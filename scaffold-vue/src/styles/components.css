@@ -716,7 +716,7 @@
   transition: transform .42s var(--ease-premium), opacity .3s ease;
 }
 .toast-host.is-expanded .toast-slot {
-  transform: translateY(calc(var(--depth) * (var(--toast-h) + 8px) * -1));
+  transform: translateY(calc(var(--shift) * -1));
   opacity: 1;
 }
 .toast-slot:nth-last-child(n+4) { opacity: 0; }
@@ -728,12 +728,17 @@
   max-width: 100%;
   min-height: var(--toast-h);
   padding: 8px 8px 8px 14px;
-  border-radius: 999px;
+  /* 单行时正好是胶囊形，换行后仍是同样的圆角 */
+  border-radius: calc(var(--toast-h) / 2);
   font-size: 13px;
   font-weight: 560;
+  line-height: 1.55;
   color: var(--ink);
 }
-.toast-msg { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* 叠在后面的和最前一条一样高，否则较高的旧提示会露出半截文字 */
+.toast-host:not(.is-expanded) .is-behind .toast { height: var(--toast-front); overflow: hidden; }
+/* 后端返回的原因可能很长，太长时在提示内滚动 */
+.toast-msg { min-width: 0; max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-line; }
 .toast-dot { width: 8px; height: 8px; border-radius: 999px; flex: none; background: var(--blue); }
 .toast.tone-ok .toast-dot { background: var(--lime); box-shadow: 0 0 0 4px var(--lime-soft); }
 .toast.tone-info .toast-dot { box-shadow: 0 0 0 4px var(--blue-soft); }
@@ -743,7 +748,7 @@
 .toast-ring { overflow: visible; }
 .toast-ring circle { fill: none; stroke-width: 1.6; }
 .toast-ring .ring-track { stroke: var(--line-strong); }
-/* 倒计时细环：短时（≤ 4.2s）的一次性进度，暂停时跟随计时器停住（导 Conduct） */
+/* 倒计时细环：短时（≤ 12s）的一次性进度，暂停时跟随计时器停住（导 Conduct） */
 .toast-ring .ring-time {
   stroke: currentColor;
   stroke-dasharray: 44;

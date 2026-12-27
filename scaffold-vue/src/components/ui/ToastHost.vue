@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { dismissToast, pauseToasts, resumeToasts, toasts } from '@/composables/toast'
 import { gsap, EASE, prefersReducedMotion } from '@/composables/motion'
 
@@ -8,13 +8,23 @@ import { gsap, EASE, prefersReducedMotion } from '@/composables/motion'
 const expanded = ref(false)
 const count = computed(() => toasts.length)
 
+/* 文字会换行，每条高度不同：出现时量一次。牌堆统一用最新一条的高度，展开时按各自的高度往上排 */
+const GAP = 8
+const MIN_HEIGHT = 44
+const heights = reactive(new Map<number, number>())
+const heightOf = (id?: number) => (id !== undefined && heights.get(id)) || MIN_HEIGHT
+const front = computed(() => heightOf(toasts[toasts.length - 1]?.id))
+const shift = (index: number) => toasts.slice(index + 1).reduce((sum, t) => sum + heightOf(t.id) + GAP, 0)
+
 function enter(el: Element, done: () => void) {
+  heights.set(Number((el as HTMLElement).dataset.id), (el as HTMLElement).offsetHeight)
   const card = el.querySelector('.toast')
   if (!card || prefersReducedMotion() || document.hidden) return done()
   // 落定：一次 back.out 的弹入（结 Crystallize）
   gsap.fromTo(card, { opacity: 0, y: 16, scale: 0.9 }, { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: EASE.settle, clearProps: 'transform', onComplete: done })
 }
 function leave(el: Element, done: () => void) {
+  heights.delete(Number((el as HTMLElement).dataset.id))
   const card = el.querySelector('.toast')
   if (!card || prefersReducedMotion() || document.hidden) return done()
   gsap.to(card, { opacity: 0, y: 8, scale: 0.96, duration: 0.2, ease: EASE.exit, onComplete: done })
@@ -35,7 +45,7 @@ function onLeave() {
     :class="['toast-host', { 'is-expanded': expanded }]"
     role="status"
     aria-live="polite"
-    :style="{ '--toast-count': count }"
+    :style="{ '--toast-front': `${front}px` }"
     @pointerenter="onEnter"
     @pointerleave="onLeave"
     @focusin="onEnter"
@@ -45,8 +55,9 @@ function onLeave() {
       <div
         v-for="(t, i) in toasts"
         :key="t.id"
-        class="toast-slot"
-        :style="{ '--depth': count - 1 - i }"
+        :data-id="t.id"
+        :class="['toast-slot', { 'is-behind': i < count - 1 }]"
+        :style="{ '--depth': count - 1 - i, '--shift': `${shift(i)}px` }"
       >
         <div :class="['toast', 'm-float', `tone-${t.tone}`, { 'is-paused': expanded }]">
           <span class="toast-dot" aria-hidden="true" />
