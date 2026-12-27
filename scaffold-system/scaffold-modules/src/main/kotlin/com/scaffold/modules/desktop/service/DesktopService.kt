@@ -124,13 +124,14 @@ class DesktopService(
         val visible = mapper.selectVisibleIds(DataScopeContext.current()).toSet()
         val latest = mapper.selectAll().lastOrNull { it.id in visible }
         val image = monitor.desktopImage()
-        val choices = networks.choices()
+        // 知道网络 ID 就能申请加入，所以只告诉能新增或编辑桌面的人
+        val choices = if (mayConfigure()) networks.choices() else null
         return mapOf(
             "image" to mapOf("name" to image, "available" to engineCall { monitor.isDesktopImage(engine.image(image)) }),
             // 没有分配权限时不下发账号名单
             "users" to if (mayAssign()) mapper.selectAssignable(DataScopeContext.current()) else null,
             "retained" to retained().map { mapOf("id" to it.id, "name" to it.instanceName, "volume" to it.dataVolume) },
-            // 为空表示虚拟网络服务不可用
+            // 为空表示虚拟网络服务不可用，或者没有权限选择
             "networks" to choices,
             "defaults" to mapOf(
                 "hostname" to DesktopRules.randomHostname(),
@@ -236,6 +237,8 @@ class DesktopService(
     }
 
     private fun mayAssign(): Boolean = permissions.hasPermission(currentUsername(), PERMISSION_ASSIGN)
+
+    private fun mayConfigure(): Boolean = currentUsername().let { permissions.hasPermission(it, PERMISSION_ADD) || permissions.hasPermission(it, PERMISSION_EDIT) }
 
     /** 使用人有变化时才校验：只改其他配置不需要分配权限；原有的使用人不在自己的管理范围内也可以保留。 */
     private fun requireAssignable(before: Set<Long>, after: Set<Long>) {
@@ -401,6 +404,8 @@ class DesktopService(
 
     companion object {
         private val log = LoggerFactory.getLogger(DesktopService::class.java)
+        private const val PERMISSION_ADD = "desktop:instance:add"
+        private const val PERMISSION_EDIT = "desktop:instance:edit"
         private const val PERMISSION_ASSIGN = "desktop:instance:assign"
         private const val SCREEN_WIDTH = 720
         private val SCREEN_TTL: Duration = Duration.ofSeconds(3)

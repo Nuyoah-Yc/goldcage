@@ -58,11 +58,12 @@ class DesktopOperator(
     fun stop(instance: DesktopInstance) = submit(instance, OperationKind.STOP) { operation ->
         mapper.updateDesired(instance.id, false)
         val containers = monitor.containersOf(instance)
-        containers.network?.let { engine.stop(it.id, NETWORK_STOP_TIMEOUT) }
         monitor.step(operation, "正在停止桌面")
         containers.desktop?.let { engine.stop(it.id, STOP_TIMEOUT) }
         monitor.step(operation, "正在停止网关")
         containers.gateway?.let { engine.stop(it.id, STOP_TIMEOUT) }
+        // 放在最后：它停不下来时照样报错，但桌面已经停好了
+        containers.network?.let { engine.stop(it.id, NETWORK_STOP_TIMEOUT) }
     }
 
     fun remove(instance: DesktopInstance, scope: RemoveScope, operatorName: String) = submit(instance, OperationKind.REMOVE) { operation ->

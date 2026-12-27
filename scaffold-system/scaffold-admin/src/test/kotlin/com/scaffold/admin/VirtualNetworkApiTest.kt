@@ -39,6 +39,8 @@ class VirtualNetworkApiTest {
         jdbcTemplate.update("DELETE FROM desktop_instance")
         networks().forEach { ok(HttpMethod.DELETE, "/api/networks/${it["id"]}") }
         jdbcTemplate.update("DELETE FROM sys_user_role WHERE user_id IN (SELECT id FROM sys_user WHERE username LIKE 'vnet_%')")
+        jdbcTemplate.update("DELETE FROM sys_role_menu WHERE role_id IN (SELECT id FROM sys_role WHERE role_code LIKE 'vnet_%')")
+        jdbcTemplate.update("DELETE FROM sys_role WHERE role_code LIKE 'vnet_%'")
         jdbcTemplate.update("DELETE FROM sys_user WHERE username LIKE 'vnet_%'")
     }
 
@@ -212,6 +214,25 @@ class VirtualNetworkApiTest {
         assertThat(sidecar()).isNull()
     }
 
+    /** 虚拟网络的容器停不下来时，桌面和网关照样停止，页面说明原因。 */
+    @Test
+    fun stuckContainerDoesNotKeepTheDesktopRunning() {
+        val network = createNetwork("name" to "停不下来")
+        val desktop = createDesktop("name" to "停不下来", "networkId" to network, "start" to true)
+        await(desktop, "running")
+
+        engine.unstoppable = "-network"
+        operate(desktop, "stop")
+        awaitUntil { runtime(desktop)["error"] != null }
+        assertThat(runtime(desktop)["error"] as String).contains("停止失败")
+        assertThat(runtime(desktop)["status"]).isEqualTo("stopped")
+        assertThat(managed().filter { it.running }.map { it.labels["goldcage.desktop.role"] }).containsExactly("network")
+
+        engine.unstoppable = null
+        operate(desktop, "stop")
+        awaitUntil { !sidecar()!!.running }
+    }
+
     /** 虚拟网络服务没有启动时，除了加入和修改网络，桌面的其他功能照常。 */
     @Test
     fun desktopsWorkWithoutTheNetworkService() {
@@ -271,7 +292,32 @@ class VirtualNetworkApiTest {
         }
     }
 
+    /** 能看桌面列表、但不能新增和编辑桌面的人，看不到有哪些网络。 */
+    @Test
+    fun networksAreOfferedOnlyToThoseWhoConfigureDesktops() {
+        val network = createNetwork("name" to "可选")
+        val viewer = options(login("desktop:instance:list"))
+        assertThat(viewer["networks"]).isNull()
+        assertThat((viewer["defaults"] as Map<*, *>)["networkId"]).isNull()
+        for (permission in listOf("desktop:instance:add", "desktop:instance:edit")) {
+            val editor = options(login("desktop:instance:list", permission))
+            assertThat(mapList(editor["networks"]).map { it["id"] }).describedAs(permission).containsExactly(network)
+        }
+    }
+
     // ── 辅助 ──
+
+    /** 建一个只有这些权限的用户并登录。 */
+    private fun login(vararg permissions: String): HttpHeaders {
+        val name = "vnet_${System.nanoTime()}"
+        val user = jdbcTemplate.queryForObject(
+            "INSERT INTO sys_user (username, password, nickname, dept_id, status) SELECT ?, password, '权限', 6, 1 FROM sys_user WHERE username = 'admin' RETURNING id", Long::class.java, name,
+        )!!
+        val role = jdbcTemplate.queryForObject("INSERT INTO sys_role (role_name, role_code, data_scope, sort, status) VALUES (?, ?, 'DEPT', 99, 1) RETURNING id", Long::class.java, name, name)!!
+        jdbcTemplate.update("INSERT INTO sys_user_role (user_id, role_id) VALUES (?, ?)", user, role)
+        permissions.forEach { jdbcTemplate.update("INSERT INTO sys_role_menu (role_id, menu_id) SELECT ?, id FROM sys_menu WHERE permission = ?", role, it) }
+        return bearerHeaders(TestAuthClient.login(restTemplate, name, "admin123"))
+    }
 
     private fun ok(method: HttpMethod, path: String, body: Any? = null): JsonMap? {
         val response = restTemplate.exchangeJson(path, method, body, admin)
@@ -292,7 +338,7 @@ class VirtualNetworkApiTest {
     private fun devices(network: String, query: String = "pageSize=100"): List<JsonMap> = rowsOf(dataOf(ok(HttpMethod.GET, "/api/networks/$network/devices?$query")))
     private fun save(network: String, id: String, vararg fields: Pair<String, Any?>) = ok(HttpMethod.PUT, device(network, id), mapOf(*fields))
 
-    private fun options(): JsonMap = dataOf(ok(HttpMethod.GET, "/api/desktop/instances/options"))
+    private fun options(headers: HttpHeaders = admin): JsonMap = dataOf(restTemplate.getJson("/api/desktop/instances/options", headers).body)
     private fun createDesktop(vararg fields: Pair<String, Any?>): Long = idOf(ok(HttpMethod.POST, "/api/desktop/instances", mapOf(*fields)))
     private fun update(id: Long, vararg fields: Pair<String, Any?>): Boolean = dataOf(ok(HttpMethod.PUT, "/api/desktop/instances/$id", mapOf(*fields)))["restartRequired"] as Boolean
     private fun operate(id: Long, action: String) = ok(HttpMethod.POST, "/api/desktop/instances/$id/$action", emptyMap<String, Any>())

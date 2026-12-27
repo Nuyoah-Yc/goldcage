@@ -52,6 +52,10 @@ class FakeContainerEngine : ContainerEngine {
     @Volatile
     var createFailure: String? = null
 
+    /** 不为空时，名字以它结尾的容器停不下来。 */
+    @Volatile
+    var unstoppable: String? = null
+
     /** 读取数据卷前执行，可以抛出异常或等待，用来模拟备份失败和耗时较长的备份。 */
     @Volatile
     var beforeArchive: () -> Unit = {}
@@ -87,6 +91,7 @@ class FakeContainerEngine : ContainerEngine {
         beforeInfo = {}
         healthAfterStart = "healthy"
         createFailure = null
+        unstoppable = null
         available = true
         loginStatus = "401"
         networkStatus = "204 0.120"
@@ -161,6 +166,7 @@ class FakeContainerEngine : ContainerEngine {
     }
 
     override fun stop(id: String, timeout: Duration) {
+        unstoppable?.let { if (containers[id]?.name?.endsWith(it) == true) throw EngineException("停止容器失败：没有响应") }
         containers.computeIfPresent(id) { _, item -> if (item.running) item.copy(state = "exited", health = null, exitCode = 0) else item }
         changed()
     }

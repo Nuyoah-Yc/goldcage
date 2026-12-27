@@ -165,7 +165,7 @@ export interface DesktopOptions {
   retained: Array<{ id: number; name: string; volume: string }>
   /** 可以分配的账号；没有分配权限时为空 */
   users: Array<{ id: number; nickname: string | null; username: string }> | null
-  /** 可以加入的虚拟网络；为空表示虚拟网络服务不可用 */
+  /** 可以加入的虚拟网络；为空表示虚拟网络服务不可用，或者没有新增和编辑桌面的权限 */
   networks: Array<{ id: string; name: string; subnet: string | null }> | null
   defaults: {
     hostname: string
